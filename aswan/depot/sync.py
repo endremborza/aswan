@@ -26,6 +26,7 @@ def pull(depot: "AswanDepot", remote: str | None) -> None:
     target = _remote_depot(depot, remote)
     if not _exists(target):
         return
+    depot.root.mkdir(parents=True, exist_ok=True)
     _rsync(depot, f"{target}/", f"{depot.root}/")
     depot.object_store.pull(f"{target}/{depot.object_store_path.name}")
 
