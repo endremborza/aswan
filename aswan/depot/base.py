@@ -40,6 +40,7 @@ DB_KIND = "sqlite"
 DB_FILE = f"db.{DB_KIND}"
 COMPRESS = zipfile.ZIP_DEFLATED
 CONTEXT_JSON = "context.json"
+DB_BUSY_TIMEOUT_SECS = 300
 STATUS_DB_ZIP = "status.sqlite.zip"
 STATUS_RUNS_JSON = "status-runs.json"
 EVENTS_ZIP = "events.zip"
@@ -109,8 +110,7 @@ class Current:
             _p, [DB_FILE, "events", CONTEXT_JSON]
         )
         self.db_constr = f"{DB_KIND}:///{self.db_path.as_posix()}"
-        self.events.mkdir(parents=True, exist_ok=True)
-        self.engine = db.create_engine(self.db_constr)
+        self.engine = self._create_engine()
         self.next_batch = self._wrap(get_next_batch)
         self.reset_surls = self._wrap(reset_surls)
 
@@ -119,11 +119,14 @@ class Current:
         # Pooled connections may point at a db file that has since been replaced
         # (purge, status extract), so they are released before reconnecting.
         self.engine.dispose()
-        self.engine = db.create_engine(self.db_constr)
+        self.engine = self._create_engine()
         Base.metadata.create_all(self.engine)
         return self
 
     def purge(self) -> None:
+        """Delete the run, closing the pooled db connections first: a network file
+        system keeps a deleted file that is still open, and its directory with it."""
+        self.engine.dispose()
         if self.root.exists():
             rmtree(self.root)
 
@@ -150,6 +153,13 @@ class Current:
         )
         _ts = Run.read(self.root).start_timestamp
         return _RUN_SPLIT.join(map(str, [_ts, _hash_str(hash_base)]))
+
+    def _create_engine(self) -> db.Engine:
+        """A writer waits up to ``DB_BUSY_TIMEOUT_SECS`` for another connection's
+        lock, a reader of a run's status included, instead of failing the run."""
+        return db.create_engine(
+            self.db_constr, connect_args={"timeout": DB_BUSY_TIMEOUT_SECS}
+        )
 
     @contextmanager
     def _get_session(self):

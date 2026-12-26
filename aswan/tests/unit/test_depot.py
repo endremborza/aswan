@@ -1,21 +1,30 @@
 import os
+import sqlite3
+import threading
+import zipfile
 from functools import partial
 from pathlib import Path
 
+import pytest
 from atqo import parallel_map
+from sqlalchemy.exc import OperationalError
 
 import aswan
 from aswan.constants import Statuses
+from aswan.depot import base
 from aswan.depot.base import (
     CONTEXT_JSON,
+    EVENTS_ZIP,
     STATUS_DB_ZIP,
     STATUS_RUNS_JSON,
     Run,
     get_sorted_coll_events,
 )
-from aswan.models import CollEvent
+from aswan.models import CollEvent, RegEvent
 
 from ..helpers import get_cev, seed_run, statuses
+
+LOCK_HOLD_SECS = 0.5
 
 
 def test_coll_event_handling(test_depot: aswan.AswanDepot):
@@ -167,3 +176,44 @@ def test_latest_event_is_the_retry_of_a_same_second_session_break():
     failed = get_cev(status=Statuses.CONNECTION_ERROR, timestamp=5)
     for events in ([broken, failed], [failed, broken]):
         assert next(get_sorted_coll_events(events)).status == failed.status
+
+
+@pytest.mark.parametrize("timeout_secs", [LOCK_HOLD_SECS / 10, LOCK_HOLD_SECS * 10])
+def test_a_write_waits_out_a_readers_lock(
+    test_depot: aswan.AswanDepot, monkeypatch, timeout_secs
+):
+    monkeypatch.setattr(base, "DB_BUSY_TIMEOUT_SECS", timeout_secs)
+    current = test_depot.current.setup()
+    reader = sqlite3.connect(
+        current.db_path, isolation_level=None, check_same_thread=False
+    )
+    reader.execute("begin")
+    reader.execute("select count(*) from source_urls").fetchone()
+    release = threading.Timer(LOCK_HOLD_SECS, reader.rollback)
+    release.start()
+    write = partial(current.integrate_events, [RegEvent("u", "H")])
+    if timeout_secs < LOCK_HOLD_SECS:
+        with pytest.raises(OperationalError, match="locked"):
+            write()
+    else:
+        write()
+    release.join()
+    reader.close()
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").exists(), reason="needs /proc")
+def test_purge_leaves_no_file_of_the_run_open(test_depot: aswan.AswanDepot):
+    current = test_depot.current
+    current.integrate_events([RegEvent("u", "H")])
+    current.purge()
+    assert not [p for p in _open_paths() if p.startswith(str(current.root))]
+
+
+def _open_paths() -> list[str]:
+    paths = []
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            paths.append(os.readlink(f"/proc/self/fd/{fd}"))
+        except OSError:
+            continue
+    return paths
