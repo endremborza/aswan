@@ -23,17 +23,17 @@ def test_obj_store(tmp_obj_store: ObjectStore):
     buf_path = tmp_obj_store.dump_bytes(str(test_obj).encode("utf-8"))
     pkl_path = tmp_obj_store.dump_pickle(test_obj)
     pkl_path2 = tmp_obj_store.dump(test_pkl_obj)
-    assert test_obj == tmp_obj_store.read_json(json_path)
-    assert str(test_obj) == tmp_obj_store.read_str(str_path)
+    assert test_obj == tmp_obj_store.read(json_path)
+    assert str(test_obj) == tmp_obj_store.read(str_path)
     assert str(test_obj).encode("utf-8") == tmp_obj_store.read_bytes(buf_path)
-    assert test_obj == tmp_obj_store.read_pickle(pkl_path)
+    assert test_obj == tmp_obj_store.read(pkl_path)
     assert test_pkl_obj == tmp_obj_store.read(pkl_path2)
 
 
 def test_obj_store_pathgen(tmp_obj_store: ObjectStore):
     obj = {"A": 2}
     oname = tmp_obj_store.dump_pickle(obj)
-    assert obj == tmp_obj_store.read_pickle(oname)
+    assert obj == tmp_obj_store.read(oname)
 
 
 def test_multi_objects(tmp_path, tmp_obj_store: ObjectStore):
@@ -47,9 +47,9 @@ def test_multi_objects(tmp_path, tmp_obj_store: ObjectStore):
     para_names = list(parallel_map(os2.dump_json, objects))
     sync_names = [tmp_obj_store.dump_json(o) for o in objects]
     for name, obj in zip(sync_names, objects):
-        assert obj == tmp_obj_store.read_json(name)
+        assert obj == tmp_obj_store.read(name)
         assert name in para_names
-        assert obj == os2.read_json(name)
+        assert obj == os2.read(name)
 
 
 def test_purge(tmp_obj_store: ObjectStore):
@@ -58,11 +58,11 @@ def test_purge(tmp_obj_store: ObjectStore):
     for obj in objs:
         oname = tmp_obj_store.dump_pickle(obj)
         onames.append(oname)
-        assert obj == tmp_obj_store.read_pickle(oname)
+        assert obj == tmp_obj_store.read(oname)
     tmp_obj_store.purge()
     for oname in onames:
         with pytest.raises(KeyError):
-            tmp_obj_store.read_pickle(oname)
+            tmp_obj_store.read(oname)
 
 
 def test_commit_moves_to_ark_then_reads(tmp_obj_store: ObjectStore):

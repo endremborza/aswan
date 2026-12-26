@@ -88,15 +88,6 @@ class ObjectStore:
             for name in by_checksum[checksum]:
                 yield name, _decode(name, buf)
 
-    def read_json(self, name: str) -> list | dict:
-        return _from_json(self.read_bytes(name))
-
-    def read_str(self, name: str) -> str:
-        return _from_str(self.read_bytes(name))
-
-    def read_pickle(self, name: str) -> Any:
-        return pickle.loads(self.read_bytes(name))
-
     def read_bytes(self, name: str) -> bytes:
         return self._blobs.read(_strip_ext(name))
 
