@@ -297,6 +297,8 @@ uv run aswan monitor my-project    # --root DIR, --port N, --interval SECS, --de
 
 ## Migrating a pre-1.0 depot
 
+A depot written by aswan 1.0 keeps its objects in format 1 of dirark's ark, which this version does not read: opening it raises `dirark.ArkFormatError`, naming the `dirark migrate` command to run on `<depot>/object-store/ark`. The command rewrites the ark in place; nothing else in the depot changes.
+
 A depot written before 1.0 keeps one zip file per object and YAML contexts, which the current object store cannot read. `aswan migrate` copies its runs into a current depot, re-storing every object the events name and rewriting their names:
 
 ```bash
