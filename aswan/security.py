@@ -66,7 +66,10 @@ class ProxyBase:
             expired = True
 
         if expired:
-            ppath.write_text(json.dumps(self._load_host_list()))
+            # replaced whole, as other workers read it meanwhile
+            tmp = ppath.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(self._load_host_list()))
+            os.replace(tmp, ppath)
 
     def _get_path(self):
         file_path = CONFIG_PATH / f"{type(self).__name__}-hosts.json"
