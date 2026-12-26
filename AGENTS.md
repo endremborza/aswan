@@ -4,14 +4,14 @@ Parallel web data collection framework. Pulls URLs through a pool of worker acto
 
 ## Where to look
 
-- `aswan/project.py` — `Project`, the user-facing orchestrator. Owns the `AswanDepot`, registers handlers, spins up the atqo `Scheduler`, drives `run` / `continue_run` / `commit_current_run`.
+- `aswan/project.py` — `Project`, the user-facing orchestrator. Owns the `AswanDepot`, registers handlers, spins up the atqo `Scheduler` (with `max_in_parallel`, a resource every session slot takes one unit of), drives `run` / `continue_run` / `commit_current_run`, and holds the proxies' `connect()` open until the scheduler has finished or stopped its workers.
 - `aswan/url_handler.py` — `UrlHandlerBase` + the request/browser/json/soup/relay subclasses users override.
-- `aswan/pace.py` — `Pace` (a handler's pacing policy), `Throttle` (a route's shared state: a JSON file per depot and route under `STATE_PATH`, read and written under an flock by every worker) and `claim` (a worker's hold on a route, an flock held while the worker lives). The session claims a route of its proxy, gives each worker's handler copy that route's throttle, gates every attempt through `before_request`, and counts answers and refusals; a refusal at the top level stops the route, alerts and raises `RouteStopped`, on which the session moves to another live route, or, with none left, lets it end the run.
-- `aswan/security.py` — `ProxyBase` (hosts, routes, requests and Chrome settings, and `connect()`, the context a run holds open around its scheduler) and `SshTunnel`, SOCKS proxies through `ssh -D` to each of its hosts, one route per host on a port derived from the host name, started and kept alive by the run's main process.
+- `aswan/pace.py` — `Pace` (a handler's pacing policy), `Throttle` (a route's shared state: a JSON file per depot and route under `STATE_PATH`, read and written under an flock by every worker) and `claim` (a worker's hold on a route, an flock held while the worker lives). The session claims a route of its proxy, gives each worker's handler copy that route's throttle, gates every attempt through `before_request`, and counts answers and refusals; a turn is taken when it comes, a refusal of a request sent before the last climb is not counted, a URL refused on every attempt fails as a connection error and is set aside (its refusals not counted until it is answered), and a counted refusal at the top level stops the route, alerts and raises `RouteStopped`, on which the session moves to another live route, or, with none left, lets it end the run.
+- `aswan/security.py` — `ProxyBase` (hosts, routes, requests and Chrome settings, and `connect()`, the context a run holds open around its scheduler) and `SshTunnel`, SOCKS proxies through `ssh -D` to each of its hosts, one route per host on a port derived from the host name (hosts whose ports coincide are refused), started and kept alive by the run's main process, which uses a listener it finds on the port and starts ssh again whenever the port stops listening.
 - `aswan/connection_session.py` — `ConnectionSession(ActorBase)`: the worker that lives in each subprocess. `get_session_slot` builds one `atqo.ActorSlot` per handler — one shared `ConnectionSession` class backing many slots, each with its own init kwargs and resource profile.
-- `aswan/depot/base.py` — `AswanDepot` (status, runs, `merge`, `push` / `pull`), `Current`, `Status`, `Run`. The depot is filesystem-only: SQLite for status, zipped blobs for events, content-addressed files for objects.
+- `aswan/depot/base.py` — `AswanDepot` (status, runs, `merge`, `push` / `pull`, `read_contents`: a batch of events with their contents, in store order), `Current`, `Status`, `Run`. The depot is filesystem-only: SQLite for status, zipped blobs for events, content-addressed files for objects.
 - `aswan/depot/sync.py` — push/pull: runs and status files via `rsync --ignore-existing`, the object store's ark via dirark's index-first `push_ark` / `pull_ark`. Linux-only by design.
-- `aswan/object_store.py` — content-addressed blob storage. A thin wrapper over `dirark.BlobStore`: `dump_*` returns `<blake2b>.<ext>`, `commit()` packs staging into the depot's ark (called from `AswanDepot.save_current`), `push` / `pull` sync the ark.
+- `aswan/object_store.py` — content-addressed blob storage. A thin wrapper over `dirark.BlobStore`: `dump_*` returns `<blake2b>.<ext>`, `read` / `read_many` decode by extension (`read_many` in store order, each ark frame decoded once), `commit()` packs staging into the depot's ark (called from `AswanDepot.save_current`), `push` / `pull` sync the ark.
 - `aswan/metadata_handling.py` — SQLAlchemy ORM operations on the source-URL status table.
 - `aswan/models.py` — `SourceUrl`, `RegEvent`, `CollEvent` dataclasses + on-disk dump/load (filename-encoded metadata, joined-bytes blob body).
 - `aswan/legacy.py` — `migrate_depot`, behind `aswan migrate`: copies a pre-1.0 depot's runs (and its `current-run`'s events, as one more run) into a current depot, re-storing each object from its zip file under `object-store/<xx>/` and rewriting the event's `output_file`. Skips run ids the target holds (resume, live pulls, merging copies); a run with a missing object is reported, not written. Object reads run in a thread pool: the legacy store is one small file per object, usually on NFS.
@@ -50,11 +50,11 @@ branb test                             # coverage-reported test (configured in p
 
 Integration tests spin up Flask subprocesses (test app + test proxy) and a multi-process scheduler; they need the ports `test_app_default_port` (`godel_src/app.py`), `proxy_port` (`tests/proxy_src.py`) and `RELAY_PORT` (`constants.py`) free, plus `rsync` and Chrome.
 
-Optional extras: `[relay]` (Flask + flask-cors), `[soup]` (bs4), `[browser]` (selenium), `[monitor]` (dash), `[legacy]` (pyyaml, for `migrate`), `[test]` (branthebuilder, pytest-timeout).
+Optional extras: `[relay]` (Flask + flask-cors), `[soup]` (bs4), `[browser]` (selenium), `[monitor]` (dash), `[legacy]` (pyyaml, for `migrate`), `[socks]` (PySocks, for `SshTunnel`), `[test]` (branthebuilder, pytest-timeout).
 
 ## Conventions
 
-- Python ≥ 3.12, type hints everywhere, `uv` for env, `ruff` for format.
+- The Python `pyproject.toml` requires, type hints everywhere, `uv` for env, `ruff` for format.
 - Dependencies kept deliberately small — see `pyproject.toml`. Heavy/optional features (selenium, flask, dash, beautifulsoup) live in extras and are imported lazily inside the modules that need them.
 - No `pyyaml`, `structlog`, `html5lib`, `typer`, `fabric`, `zimmauth` in the core dep tree.
 - Tests do not mock the depot — they construct real depots under `tmp_path`.

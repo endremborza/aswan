@@ -16,7 +16,7 @@ uv add aswan
 uv add "aswan[soup,monitor]"
 ```
 
-Optional extras: `soup` (BeautifulSoup, needed by every `*SoupHandler`), `browser` (Selenium), `relay` (external-fetch bridge), `monitor` (Dash dashboard), `legacy` (PyYAML, for `aswan migrate`), `test`. Remote sync uses the system `rsync` binary and needs no extra.
+Optional extras: `soup` (BeautifulSoup, needed by every `*SoupHandler`), `browser` (Selenium), `relay` (external-fetch bridge), `monitor` (Dash dashboard), `legacy` (PyYAML, for `aswan migrate`), `socks` (PySocks, for `SshTunnel`), `test`. Remote sync uses the system `rsync` binary and needs no extra.
 
 ## Quick Start
 
@@ -234,7 +234,7 @@ soup = get_soup("https://example.com", browser=True, headless=True)
 | Attribute | Type | Description |
 | --- | --- | --- |
 | `url_root` | `str \| None` | Base URL for resolving relative links |
-| `test_urls` | `list[str]` | URLs used during `test_run=True` |
+| `test_urls` | `Iterable[str]` | URLs used during `test_run=True` |
 | `proxy_cls` | `type[ProxyBase]` | Proxy rotation for this handler (see Proxies) |
 | `pace` | `Pace \| None` | Paces every request on the handler's route, slowing at refusals (see Pace) |
 | `max_in_parallel` | `int \| None` | Max concurrent requests for this handler |
