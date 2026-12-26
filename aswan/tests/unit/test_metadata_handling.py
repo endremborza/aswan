@@ -7,6 +7,7 @@ from aswan.metadata_handling import (
     add_urls,
     get_next_batch,
     integrate_events,
+    reset_surls,
     update_sources,
 )
 from aswan.models import CollEvent, RegEvent, SourceUrl
@@ -49,6 +50,23 @@ def test_batch(dbsession):
     )
 
     assert len(get_next_batch(dbsession, 2)) == 2
+
+
+def test_batch_and_reset_skip_unregistered_handlers(dbsession):
+    dbsession.add(get_surl(current_status=Statuses.CONNECTION_ERROR))
+    dbsession.add(get_surl(handler="Old", current_status=Statuses.CONNECTION_ERROR))
+    dbsession.add(get_surl(url="link-2", handler="Old", current_status=Statuses.TODO))
+    dbsession.commit()
+
+    reset_surls(dbsession, [Statuses.CONNECTION_ERROR], handlers=["A"])
+    batch = get_next_batch(dbsession, 10, handlers=["A"])
+    assert [(su.handler, su.url) for su in batch] == [("A", "link-1")]
+    old = dict(
+        dbsession.query(SourceUrl.url, SourceUrl.current_status).filter_by(
+            handler="Old"
+        )
+    )
+    assert old == {"link-1": Statuses.CONNECTION_ERROR, "link-2": Statuses.TODO}
 
 
 def test_dedup_keeps_succeeded_urls(dbsession):

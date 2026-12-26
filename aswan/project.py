@@ -89,7 +89,7 @@ class Project:
             Statuses.SESSION_BROKEN: sess_broken,
         }
         statuses = [s for s, b in bool_map.items() if b]
-        prep = [partial(self.depot.current.reset_surls, statuses)]
+        prep = [partial(self.depot.current.reset_surls, statuses, self._handler_dic)]
         self.depot.current.setup()
         reg_events = self._get_reg_events(urls_to_register, urls_to_overwrite)
         self.depot.current.integrate_events(reg_events)
@@ -139,7 +139,7 @@ class Project:
         n_to_target = self.batch_size - self._scheduler.queued_task_count
         self._ran_once = True
         return self.depot.current.next_batch(
-            max(n_to_target, 0), parser=self._surls_to_tasks
+            max(n_to_target, 0), parser=self._surls_to_tasks, handlers=self._handler_dic
         )
 
     def _surls_to_tasks(self, surl_batch: list[SourceUrl]):

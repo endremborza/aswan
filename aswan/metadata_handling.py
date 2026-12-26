@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from functools import partial
 
 from sqlalchemy import func
@@ -31,16 +31,17 @@ def update_sources(session: Session, handler: str, urls: Iterable[str], status):
 
 
 def get_next_batch(
-    session: Session, size: int, to_processing=True, parser=list
+    session: Session,
+    size: int,
+    to_processing=True,
+    parser=list,
+    handlers: Collection[str] | None = None,
 ) -> list[SourceUrl]:
     to_try = [Statuses.TODO, Statuses.SESSION_BROKEN]
-    query = (
-        session.query(SourceUrl)
-        .filter(SourceUrl.current_status.in_(to_try))
-        .limit(size)
+    query = _of_handlers(
+        session.query(SourceUrl).filter(SourceUrl.current_status.in_(to_try)), handlers
     )
-
-    surls = query.all()
+    surls = query.limit(size).all()
     if to_processing:
         for surl in surls:
             surl.current_status = Statuses.PROCESSING
@@ -56,11 +57,20 @@ def get_grouped_surls(session: Session):
     )
 
 
-def reset_surls(session: Session, statuses):
-    session.query(SourceUrl).filter(
-        SourceUrl.current_status.in_(tuple(statuses))
+def reset_surls(session: Session, statuses, handlers: Collection[str] | None = None):
+    _of_handlers(
+        session.query(SourceUrl).filter(SourceUrl.current_status.in_(tuple(statuses))),
+        handlers,
     ).update({"current_status": Statuses.TODO}, synchronize_session="fetch")
     session.commit()
+
+
+def _of_handlers(query, handlers: Collection[str] | None):
+    """``query`` limited to ``handlers``; a depot's status carries the urls of every
+    earlier run, including handlers the running project no longer registers."""
+    if handlers is None:
+        return query
+    return query.filter(SourceUrl.handler.in_(tuple(handlers)))
 
 
 def integrate_events(
