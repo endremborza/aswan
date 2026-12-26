@@ -135,19 +135,23 @@ class Project:
         self._keep_running = keep_running
         run_and_log_functions([*extra_prep, self._create_scheduler], batch="prep")
         proxies = {type(h.proxy): h.proxy for h in self._handler_dic.values()}
+        # the scheduler finishes or stops its workers before the routes close
         with ExitStack() as routes:
             for proxy in proxies.values():
                 routes.enter_context(proxy.connect())
-            for res in self._scheduler.process(
-                batch_producer=self._get_next_batch,
-                min_queue_size=self.min_queue_size,
-            ):
-                if isinstance(res, Exception):
-                    raise res
-                if res:
-                    self.depot.current.apply_events(res)
-
-        run_and_log_functions([self._scheduler.join], batch="cleanup")
+            try:
+                for res in self._scheduler.process(
+                    batch_producer=self._get_next_batch,
+                    min_queue_size=self.min_queue_size,
+                ):
+                    if isinstance(res, Exception):
+                        raise res
+                    if res:
+                        self.depot.current.apply_events(res)
+            except BaseException:
+                self._scheduler.cleanup()
+                raise
+            run_and_log_functions([self._scheduler.join], batch="cleanup")
 
     def _get_next_batch(self):
         if self._ran_once and not self._keep_running:
