@@ -18,21 +18,24 @@ import shlex
 import subprocess
 import tempfile
 import time
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+from time import sleep
 from typing import TextIO
 
 from .constants import ALERT_ENV_VAR, STATE_PATH
 from .exceptions import RouteStopped
+from .utils import replace_text
 
 logger = logging.getLogger(__name__)
 
 PACE_DIR = "pace"
 CLAIM_SUFFIX = ".claim"
 ALERT_TIMEOUT_SECS = 120
+ASIDE_KEPT = 100
 
 
 @dataclass(frozen=True)
@@ -65,53 +68,79 @@ class RouteState:
     streak: int = 0
     not_before: float = 0.0
     stopped: str = ""
+    climbed_at: float = 0.0
+    aside: list[str] = field(default_factory=list)
 
 
 class Throttle:
-    """A pace on route ``route`` of depot ``depot``; without a depot, its state is
-    this object's own."""
+    """A pace on route ``route`` of depot ``depot``, for one worker."""
 
-    def __init__(self, pace: Pace, depot: str | None, route: str):
+    def __init__(self, pace: Pace, depot: str, route: str):
         self.pace = pace
         self.depot = depot
         self.route = route
-        self.path = None if depot is None else route_path(depot, route)
+        self.path = route_path(depot, route)
         self.name = f"{depot}/{route}"
-        self._memory = RouteState()
+        self._sent_at = 0.0
 
     def before_request(self) -> None:
         """Wait for this request's turn on the route; raises :class:`RouteStopped`
-        on a stopped route."""
-        with self._state() as state:
-            if state.stopped:
-                raise RouteStopped(f"{self.name} stopped {state.stopped}")
-            now = time.time()
-            start = max(now, state.not_before)
-            state.not_before = start + self.pace.gap(state.level)
-        time.sleep(start - now)
+        on a stopped route.
 
-    def answered(self) -> None:
+        A turn is taken when it comes, not booked ahead, so a hold or a stop that
+        lands while this worker waits applies to its request too."""
+        while True:
+            with self._state() as state:
+                if state.stopped:
+                    raise RouteStopped(f"{self.name} stopped {state.stopped}")
+                now = time.time()
+                if now >= state.not_before:
+                    state.not_before = now + self.pace.gap(state.level)
+                    self._sent_at = now
+                    return
+                delay = state.not_before - now
+            sleep(delay)
+
+    def answered(self, url: str | None = None) -> None:
         with self._state() as state:
+            if url in state.aside:
+                state.aside.remove(url)
             state.streak += 1
             if state.level and state.streak >= self.pace.recover_after:
                 state.level -= 1
                 state.streak = 0
 
-    def refused(self, reason: str) -> None:
+    def refused(self, reason: str, url: str | None = None) -> None:
         """Climb a level and hold the route for its wait; at the top level, stop
-        the route, alert and raise :class:`RouteStopped`."""
-        wait = 0.0
+        the route, alert and raise :class:`RouteStopped`.
+
+        A refusal of a request sent before the route's last climb, or of a url set
+        aside (:meth:`set_aside`), leaves the pace as it is."""
+        wait = None
         with self._state() as state:
             state.streak = 0
-            if state.level >= self.pace.levels:
+            was_stopped = bool(state.stopped)
+            counted = (
+                not was_stopped
+                and self._sent_at >= state.climbed_at
+                and url not in state.aside
+            )
+            if counted and state.level >= self.pace.levels:
                 state.stopped = f"{datetime.now():%Y-%m-%d %H:%M} after {reason}"
-            else:
+            elif counted:
                 wait = self.pace.wait_at(state.level)
                 state.level += 1
-                state.not_before = max(state.not_before, time.time() + wait)
+                state.climbed_at = time.time()
+                state.not_before = max(state.not_before, state.climbed_at + wait)
         if state.stopped:
-            alert(f"aswan {self.depot} {self.route} stopped", self._stop_note(state))
+            if not was_stopped:
+                alert(
+                    f"aswan {self.depot} {self.route} stopped", self._stop_note(state)
+                )
             raise RouteStopped(f"{self.name} stopped {state.stopped}")
+        if wait is None:
+            logger.info("refusal not counted route=%s reason=%s", self.name, reason)
+            return
         logger.warning(
             "refused route=%s level=%s wait=%.0f reason=%s",
             self.name,
@@ -120,20 +149,26 @@ class Throttle:
             reason,
         )
 
+    def set_aside(self, url: str) -> None:
+        """Mark ``url`` as refused on every attempt: until it is answered, its
+        refusals leave the pace as it is. The route keeps the last
+        ``ASIDE_KEPT``."""
+        with self._state() as state:
+            if url not in state.aside:
+                state.aside = [*state.aside, url][-ASIDE_KEPT:]
+
     def _stop_note(self, state: RouteState) -> str:
         return (
             f"Route `{self.name}` was refused at its slowest pace, level "
             f"{state.level}, and stopped {state.stopped}.\n\n"
             f"No request goes out on it until `aswan pace {self.depot} --resume`; "
             "its workers moved to the live routes of their proxy, and a run with "
-            "none left ended. A resumed route stops again at its first refusal.\n"
+            "none left ended. A resumed route stops again at its first counted "
+            "refusal.\n"
         )
 
     @contextmanager
     def _state(self) -> Iterator[RouteState]:
-        if self.path is None:
-            yield self._memory
-            return
         with locked(self.path):
             state = read_state(self.path)
             yield state
@@ -154,22 +189,14 @@ class Claim:
             self.lock = None
 
 
-def claim(
-    depot: str | None, routes: Sequence[str], dead: Collection[str] = ()
-) -> Claim | None:
-    """A live route of ``routes``, neither stopped nor in ``dead``: one no other
-    worker of ``depot`` holds, else one shared with a worker; None when no route
-    is live."""
-    live = [
-        r
-        for r in routes
-        if r not in dead
-        and (depot is None or not read_state(route_path(depot, r)).stopped)
-    ]
+def claim(depot: str, routes: Sequence[str]) -> Claim | None:
+    """A route of ``routes`` that is not stopped: one no other worker of ``depot``
+    holds, else one shared with a worker; None when every route is stopped."""
+    live = [r for r in routes if not read_state(route_path(depot, r)).stopped]
     if not live:
         return None
     shuffled = random.sample(live, len(live))
-    if depot is None or len(live) == 1:
+    if len(live) == 1:
         return Claim(shuffled[0])
     for route in shuffled:
         path = route_path(depot, route).with_suffix(CLAIM_SUFFIX)
@@ -225,9 +252,7 @@ def read_state(path: Path) -> RouteState:
 
 
 def write_state(path: Path, state: RouteState) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(state)))
-    os.replace(tmp, path)
+    replace_text(path, json.dumps(asdict(state)))
 
 
 def alert(subject: str, body: str) -> None:
@@ -240,11 +265,15 @@ def alert(subject: str, body: str) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / f"{subject}.md"
         path.write_text(body)
-        done = subprocess.run(
-            [*shlex.split(command), str(path)],
-            capture_output=True,
-            text=True,
-            timeout=ALERT_TIMEOUT_SECS,
-        )
+        try:
+            done = subprocess.run(
+                [*shlex.split(command), str(path)],
+                capture_output=True,
+                text=True,
+                timeout=ALERT_TIMEOUT_SECS,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            logger.error("alert command failed: %s", e)
+            return
     if done.returncode:
         logger.error("alert command failed: %s", done.stderr.strip())

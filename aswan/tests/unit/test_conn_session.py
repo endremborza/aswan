@@ -130,10 +130,27 @@ def test_a_paced_handler_counts_refusals_but_not_gone_pages(tmp_path, godel_test
         pace = Pace(interval=0, wait=0)
         max_retries = 1
 
-    route = pace.route_path("depot", "proxy-NoProxy")
+    route = pace.route_path("depot", NoProxy().routes[0])
     for url, level in [(_404_URL, 0), (_CHALLENGE_URL, 1)]:
         _Setup(tmp_path, Paced, url).run()
         assert pace.read_state(route).level == level
+
+
+def test_a_url_refused_on_every_attempt_fails_and_stops_counting(
+    tmp_path, godel_test_app
+):
+    class Paced(RequestSoupHandler):
+        pace = Pace(interval=0, wait=0)
+        max_retries = 2
+
+    route = pace.route_path("depot", NoProxy().routes[0])
+    setup = _Setup(tmp_path, Paced, _CHALLENGE_URL)
+    setup.run()
+    assert setup.get_res().status == Statuses.CONNECTION_ERROR
+    state = pace.read_state(route)
+    assert (state.level, state.aside) == (Paced.max_retries, [_CHALLENGE_URL])
+    setup.run()
+    assert pace.read_state(route).level == Paced.max_retries
 
 
 class _TwoRoutes(NoProxy):

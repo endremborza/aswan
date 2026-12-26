@@ -23,50 +23,101 @@ time.sleep(60)
 """
 
 INSTANT = Pace(interval=0, wait=0, levels=2, recover_after=2)
+SHARED = Pace(interval=0.01, wait=0.1, levels=3)
+WORKERS = 4
+WORKERS_START_SECS = 5
 
 
-@pytest.fixture(autouse=True)
-def slept(monkeypatch) -> list[float]:
-    out = []
-    monkeypatch.setattr(pace.time, "sleep", out.append)
+class _Clock:
+    """pace's clock and sleep: a sleep moves the clock on at once."""
+
+    def __init__(self):
+        self.slept: list[float] = []
+        self._ahead = 0.0
+
+    def time(self) -> float:
+        return time.time() + self._ahead
+
+    def sleep(self, secs: float) -> None:
+        self.slept.append(secs)
+        self._ahead += secs
+
+
+@pytest.fixture
+def clock(monkeypatch) -> _Clock:
+    out = _Clock()
+    monkeypatch.setattr(pace, "time", out)
+    monkeypatch.setattr(pace, "sleep", out.sleep)
     return out
 
 
 def _level(throttle: Throttle) -> int:
-    assert throttle.path is not None
     return pace.read_state(throttle.path).level
+
+
+def _refuse(throttle: Throttle, url: str | None = None) -> None:
+    throttle.before_request()
+    throttle.refused("429", url)
 
 
 def test_refusals_climb_levels_and_answers_in_a_row_step_down():
     throttle = Throttle(INSTANT, "depot", "route")
-    throttle.refused("429")
-    throttle.refused("429")
-    assert _level(throttle) == 2
-    throttle.answered()
-    throttle.answered()
-    assert _level(throttle) == 1
+    for _ in range(INSTANT.levels):
+        _refuse(throttle)
+    assert _level(throttle) == INSTANT.levels
+    for _ in range(INSTANT.recover_after):
+        throttle.answered()
+    assert _level(throttle) == INSTANT.levels - 1
 
 
-def test_a_refusal_holds_the_route_for_its_wait(slept):
-    throttle = Throttle(Pace(interval=0, wait=60), "depot", "route")
-    throttle.refused("429")
+def test_a_refusal_holds_the_route_for_its_wait(clock):
+    held = Pace(interval=0, wait=1)
+    throttle = Throttle(held, "depot", "route")
+    _refuse(throttle)
     throttle.before_request()
-    assert slept[-1] >= 60
+    assert clock.slept and sum(clock.slept) >= held.wait
+
+
+def test_a_hold_reaches_a_worker_already_waiting_for_its_turn(clock):
+    first, waiting = (Throttle(SHARED, "depot", "route") for _ in range(2))
+    first.before_request()
+    first.refused("429")
+    waiting.before_request()
+    assert sum(clock.slept) >= SHARED.wait
+
+
+def test_a_refusal_of_a_request_sent_before_the_last_climb_is_not_counted():
+    first, second = (Throttle(INSTANT, "depot", "route") for _ in range(2))
+    first.before_request()
+    second.before_request()
+    first.refused("429")
+    second.refused("429")
+    assert _level(first) == 1
+
+
+def test_a_url_set_aside_is_not_counted_until_answered():
+    url = "https://example.com/broken"
+    throttle = Throttle(INSTANT, "depot", "route")
+    throttle.set_aside(url)
+    _refuse(throttle, url)
+    assert _level(throttle) == 0
+    throttle.answered(url)
+    _refuse(throttle, url)
+    assert _level(throttle) == 1
 
 
 def test_a_refusal_at_the_top_level_stops_the_route_for_every_worker():
     throttle = Throttle(INSTANT, "depot", "route")
     for _ in range(INSTANT.levels):
-        throttle.refused("429")
+        _refuse(throttle)
     with pytest.raises(RouteStopped):
-        throttle.refused("429")
+        _refuse(throttle)
     other = Throttle(INSTANT, "depot", "route")
     with pytest.raises(RouteStopped):
         other.before_request()
     assert pace.resume("depot") == [throttle.path]
-    other.before_request()
     with pytest.raises(RouteStopped):
-        other.refused("429")
+        _refuse(other)
 
 
 def test_a_stop_hands_its_alert_to_the_command(tmp_path, monkeypatch):
@@ -81,6 +132,49 @@ def test_a_stop_hands_its_alert_to_the_command(tmp_path, monkeypatch):
     assert "aswan pace depot --resume" in alert.read_text()
 
 
+def test_a_stop_whose_alert_command_fails_still_stops_the_route(monkeypatch):
+    monkeypatch.setenv(ALERT_ENV_VAR, "aswan-test-no-such-command")
+    throttle = Throttle(Pace(interval=0, wait=0, levels=0), "depot", "route")
+    with pytest.raises(RouteStopped):
+        throttle.refused("405")
+    assert pace.read_state(throttle.path).stopped
+
+
+def _shared_route_worker(start_at: float, out: "mp.Queue") -> None:
+    """Sends on one route of a site that refuses every request: the send times,
+    then the time its route stopped."""
+    throttle = Throttle(SHARED, "depot", "route")
+    sent = []
+    time.sleep(max(0.0, start_at - time.time()))
+    try:
+        while True:
+            throttle.before_request()
+            sent.append(time.time())
+            throttle.refused("429")
+    except RouteStopped:
+        out.put((sent, time.time()))
+
+
+def test_workers_sharing_a_route_follow_its_holds_and_its_stop():
+    spawn = mp.get_context("spawn")
+    out = spawn.Queue()
+    start_at = time.time() + WORKERS_START_SECS
+    workers = [
+        spawn.Process(target=_shared_route_worker, args=(start_at, out))
+        for _ in range(WORKERS)
+    ]
+    for w in workers:
+        w.start()
+    results = [out.get(timeout=WORKERS_START_SECS * 6) for _ in workers]
+    for w in workers:
+        w.join()
+    sends = sorted(t for sent, _ in results for t in sent)
+    stopped_at = min(stop for _, stop in results)
+    holds = sum(SHARED.wait * SHARED.factor**level for level in range(SHARED.levels))
+    assert sends[-1] - sends[0] >= holds
+    assert sends[-1] <= stopped_at
+
+
 def test_workers_spread_over_the_routes_then_share_them():
     routes = ["a", "b"]
     first, second = claim("depot", routes), claim("depot", routes)
@@ -93,12 +187,15 @@ def test_workers_spread_over_the_routes_then_share_them():
 
 
 def test_a_stopped_route_is_left_to_the_live_ones():
+    stopping = Pace(interval=0, wait=0, levels=0)
     with pytest.raises(RouteStopped):
-        Throttle(Pace(interval=0, wait=0, levels=0), "depot", "a").refused("405")
+        Throttle(stopping, "depot", "a").refused("405")
     for _ in range(3):
         live = claim("depot", ["a", "b"])
         assert live and live.route == "b"
-    assert claim("depot", ["a", "b"], dead={"b"}) is None
+    with pytest.raises(RouteStopped):
+        Throttle(stopping, "depot", "b").refused("405")
+    assert claim("depot", ["a", "b"]) is None
 
 
 @pytest.fixture

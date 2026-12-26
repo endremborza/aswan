@@ -88,10 +88,10 @@ project = Project(
     name="my-project",    # depot name; determines storage directory
     local_root=None,      # depot storage root; else $ASWAN_DEPOT_ROOT, else DEFAULT_DEPOT_ROOT
     max_cpu_use=4.0,      # number of CPU cores to use; a request handler takes CPU_SIMPLE of one (aswan.resources)
-    max_in_parallel=None, # URLs in flight at once across every handler; None leaves it to the CPU and display budgets
+    max_in_parallel=None, # keyword only: URLs in flight at once across every handler; None leaves it to the CPU and display budgets
     max_displays=1,       # visible (non-headless) browsers allowed at once
-    stall_timeout=None,   # abort the run if the scheduler makes no progress for this many seconds
-    task_timeout=None,    # fail a single URL whose handling takes longer than this
+    stall_timeout=None,   # abort the run if the scheduler makes no progress for this many seconds (a pace's hold counts as none)
+    task_timeout=None,    # fail a single URL whose handling takes longer than this (a pace's hold included)
     debug=False,
 )
 ```
@@ -116,7 +116,7 @@ project.commit_current_run()
 
 **Registration & deduplication:**
 
-A URL already in the depot's history is **not** fetched again when registered again: `urls_to_register` (and `register_links_to_handler`) only enqueue URLs the depot has never seen. That holds for failed URLs too, so a dead link that many pages point to is fetched once, not once per page; retry failures explicitly with `continue_run` (below). To deliberately re-collect a URL, register it with `overwrite`: `urls_to_overwrite=` or `register_links_to_handler(..., overwrite=True)`, which resets it to `todo`. URLs whose session broke (`Statuses.SESSION_BROKEN`) are retried automatically.
+A URL already in the depot's history is **not** fetched again when registered again: `urls_to_register` (and `register_links_to_handler`) only enqueue URLs the depot has never seen. That holds for failed URLs too, so a dead link that many pages point to is fetched once, not once per page; retry failures explicitly with `continue_run` (below). To deliberately re-collect a URL, register it with `overwrite`: `urls_to_overwrite=` or `register_links_to_handler(..., overwrite=True)`, which resets it to `todo`. URLs whose session broke (`Statuses.SESSION_BROKEN`) are retried automatically; a paced URL refused on every attempt is a connection error instead (see Pace).
 
 **Resuming and retrying:**
 
@@ -250,8 +250,8 @@ soup = get_soup("https://example.com", browser=True, headless=True)
 | `parse(content)` | `(soup/dict/bytes) -> Any` | Extract and return data from fetched content |
 | `handle_driver(session)` | `(Session or Chrome) -> Any` | Request handlers: runs before each request, e.g. to set headers or cookies. Browser handlers: runs after the page loads; a non-`None` return replaces the page source as the content passed to `parse` |
 | `start_session(session)` | `(Session or Chrome) -> None` | One-time session initialization |
-| `is_session_broken(result)` | `(int or Exception) -> bool` | Whether a failure warrants restarting the session. A request handler's fetch delivers content only on 200 or 203; any other status, a bot challenge's 202 included, arrives here as an int |
-| `is_refusal(result)` | `(int or Exception) -> bool` | With a `pace`: whether a failed attempt counts against the route. Any status but those of `url_handler.GONE_STATUSES`, and any `OSError` (every `requests` error is one) |
+| `is_session_broken(result)` | `(int or Exception) -> bool` | Whether a failure warrants restarting the session. A request handler's fetch delivers content only on `connection_session.CONTENT_STATUSES`; any other status, a bot challenge's 202 included, arrives here as an int. With a `pace`, a refusal is not asked here |
+| `is_refusal(result)` | `(int or Exception) -> bool` | With a `pace`: whether a failed attempt counts against the route. Any status but those of `url_handler.GONE_STATUSES`, and any `OSError` (every `requests` error is one). A browser handler's fetch returns the page source, never a status, so it registers a refusal only through `self.throttle` (see Pace) |
 | `load_cache(url)` | `(str) -> Any \| None` | Return pre-collected data to skip the fetch (and `parse`); status becomes `CACHE_LOADED`. Useful for offline replay or seeding a depot with results gathered elsewhere |
 
 ### Registering URLs from within parse()
@@ -316,13 +316,15 @@ class ProfilePage(RequestSoupHandler):
     pace = Pace(interval=6, wait=120)
 ```
 
-- Requests go out `interval` seconds apart on average, at level 0; each gap is drawn from a long-tailed distribution.
-- A refusal (`is_refusal`) holds the route for `wait` seconds times `factor` to the power of its level, then climbs a level, multiplying the interval by `factor`. `recover_after` answered requests in a row step a level back down.
-- A refusal at level `levels` stops the route and alerts. The worker on it moves to another live route of its proxy (`ProxyBase.routes`; one, unless it is an SSH tunnel to several hosts) and asks for the page again there; with none left it raises `RouteStopped`, which ends the run. No request goes out on a stopped route, in this run or a later one, until `aswan pace <depot> --resume`; the resumed route keeps its level, so its first refusal stops it again.
-- The alert is logged at `CRITICAL`; with the environment variable that `constants.ALERT_ENV_VAR` names set, that command also runs with the path of a markdown file holding it, named after its subject.
-- The route's state is a file under `constants.STATE_PATH` that every worker process shares under a lock: the pace holds across a project's handlers on one route, across actors and across runs.
+- Requests go out `interval` seconds apart on average, at level 0; each gap is drawn from a long-tailed distribution. A request takes its turn when the turn comes, so a hold or a stop that lands while a worker waits applies to its request too.
+- A refusal (`is_refusal`) holds the route for at least `wait` seconds times `factor` to the power of its level (`Pace.wait_at` draws it), then climbs a level, multiplying the interval by `factor`. `recover_after` answered requests in a row step a level back down. A refusal of a request sent before the route's last climb does not climb again, so workers sharing a route climb once per hold.
+- A URL refused on each of its `max_retries` attempts fails as a connection error (not retried by the next batch, only by `continue_run(conn_error=True)`) and is set aside on its route: until it is answered, its refusals neither climb nor stop the route. A page broken for everyone therefore climbs at most `max_retries` levels, once. The route keeps the last `pace.ASIDE_KEPT` URLs set aside.
+- A counted refusal at level `levels` stops the route and alerts. The worker on it moves to another live route of its proxy (`ProxyBase.routes`; one, unless it is an SSH tunnel to several hosts) and asks for the page again there; with none left it raises `RouteStopped`, which ends the run. No paced request goes out on a stopped route, in this run or a later one, until `aswan pace <depot> --resume`; a handler without a pace on the same proxy is not held. The resumed route keeps its level, so its first counted refusal stops it again.
+- A hold is slept inside the worker's task: it counts against `task_timeout`, and to `stall_timeout` it is no progress, so set either above the longest hold the pace reaches.
+- The alert is logged at `CRITICAL`; with the environment variable that `constants.ALERT_ENV_VAR` names set, that command also runs with the path of a markdown file holding it, named after its subject. A command that fails or does not finish in `pace.ALERT_TIMEOUT_SECS` is logged; the route stops all the same.
+- The route's state is a file per depot name and route under `constants.STATE_PATH` that every worker process shares under a lock: the pace holds across a project's handlers on one route, across actors and across runs. Two depots of one name under different roots share it.
 - A worker claims a route at its start: one no other worker of the depot holds while there is one, else one it shares, whose pace then spaces both workers' requests.
-- A browser handler that makes further requests from `handle_driver` paces them through `self.throttle`: `before_request()`, `answered()` and `refused(reason)`.
+- A browser handler paces the requests it judges itself, in `handle_driver`, through `self.throttle`: `before_request()`, `answered(url)` and `refused(reason, url)`, the url optional.
 
 ```bash
 uv run aswan pace                          # every route's level, streak, hold and stop

@@ -87,10 +87,10 @@ class ConnectionSession(ActorBase):
         self._broken_handlers = set()
         self._handler_cache: dict[str, ANY_HANDLER_T] = {}
         self._num_queries = 0
-        self._dead_routes: set[str] = set()
         # with every route stopped, the first paced request ends the run
         routes = self._proxy.routes
-        self._take(claim(self._depot_name, routes) or Claim(routes[0]))
+        claimed = None if self._depot_name is None else claim(self._depot_name, routes)
+        self._take(claimed or Claim(routes[0]))
         self.session.start(self._proxy)
 
     def consume(self, task: HandlingTask):
@@ -143,6 +143,7 @@ class ConnectionSession(ActorBase):
         if params:
             url = add_url_params(url, params)
         throttle = handler.throttle
+        refusals = 0
         for attempt in range(handler.max_retries):
             if throttle is not None:
                 throttle.before_request()
@@ -155,15 +156,21 @@ class ConnectionSession(ActorBase):
             # an int is the status of a response without content
             if not isinstance(content, int | Exception):
                 if throttle is not None:
-                    throttle.answered()
+                    throttle.answered(url)
                 break
             self._log_miss("Failed Try", content, handler, attempt, "RETRY", url)
             if throttle is not None and handler.is_refusal(content):
-                throttle.refused(f"{url}: {_parse_exception(content)['e_msg']}")
-            if handler.is_session_broken(content):
+                throttle.refused(f"{url}: {_parse_exception(content)['e_msg']}", url)
+                refusals += 1
+            elif handler.is_session_broken(content):
                 raise BrokenSessionError(f"error: {content}".split("\n")[0])
-            time.sleep(handler.get_retry_sleep_time())
         else:
+            # a url refused on every attempt fails for this run, and the session
+            # starts over before the next one
+            if refusals:
+                self._broken_handlers.add(handler.name)
+            if throttle is not None and refusals == handler.max_retries:
+                throttle.set_aside(url)
             raise ConnectionError(f"request resulted in error with status {content}")
         return handler.parse(handler.pre_parse(content))
 
@@ -186,16 +193,17 @@ class ConnectionSession(ActorBase):
         self._proxy.take_route(claimed.route)
 
     def _pace(self, handler: ANY_HANDLER_T) -> None:
-        if handler.pace is not None:
+        if handler.pace is not None and self._depot_name is not None:
             handler.throttle = Throttle(
                 handler.pace, self._depot_name, self._claim.route
             )
 
     def _next_route(self) -> bool:
         """Leave the stopped route for a live one; False when none is left."""
-        self._dead_routes.add(self._claim.route)
         self._claim.release()
-        claimed = claim(self._depot_name, self._proxy.routes, self._dead_routes)
+        if self._depot_name is None:
+            return False
+        claimed = claim(self._depot_name, self._proxy.routes)
         if claimed is None:
             return False
         logger.warning(
