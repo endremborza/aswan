@@ -1,5 +1,4 @@
 import json
-import random
 from collections.abc import Iterable
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
@@ -113,14 +112,6 @@ class UrlHandlerBase:
         if isinstance(result, int):
             return result not in GONE_STATUSES
         return isinstance(result, OSError)
-
-    @staticmethod
-    def get_retry_sleep_time():
-        return random.uniform(0.1, 0.6)
-
-    @staticmethod
-    def get_sleep_time():
-        return 0
 
 
 class RequestHandler(UrlHandlerBase):

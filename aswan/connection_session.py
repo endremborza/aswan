@@ -119,7 +119,6 @@ class ConnectionSession(ActorBase):
             out = cached_resp
         else:
             handler.set_url(task.url)
-            time.sleep(handler.get_sleep_time())
             try:
                 out, status = self._get_out_and_status(handler, task.url)
             except RouteStopped:
