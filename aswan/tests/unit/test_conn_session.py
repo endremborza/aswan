@@ -176,3 +176,35 @@ def test_a_session_moves_off_a_stopped_route_until_none_is_left(
     states = pace.route_states("depot").values()
     assert len(states) == len(_TwoRoutes().routes)
     assert all(state.stopped for state in states)
+
+
+class _Answers:
+    """A session answering every request with one status, counting the requests."""
+
+    driver = None
+
+    def __init__(self, status: int) -> None:
+        self.status, self.requests = status, 0
+
+    def start(self, proxy) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def get_response_content(self, handler, url) -> int:
+        self.requests += 1
+        return self.status
+
+
+@pytest.mark.parametrize("paced", [False, True])
+def test_a_gone_page_is_asked_for_once(tmp_path, paced):
+    class H(RequestSoupHandler):
+        pace = Pace(interval=0, wait=0) if paced else None
+        max_retries = 3
+
+    cs = ConnectionSession(depot_path=AswanDepot("depot", tmp_path).root)
+    cs.session = _Answers(HTTPStatus.NOT_FOUND)
+    event, *_ = cs.consume(HandlingTask(H(), _404_URL))
+    assert cs.session.requests == 1
+    assert event.status == Statuses.CONNECTION_ERROR

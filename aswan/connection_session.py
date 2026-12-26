@@ -21,6 +21,7 @@ from .pace import Claim, Throttle, claim
 from .security import DEFAULT_PROXY, ProxyBase
 from .url_handler import (
     ANY_HANDLER_T,
+    GONE_STATUSES,
     BrowserHandler,
     RelayHandler,
     RequestSoupHandler,
@@ -156,22 +157,22 @@ class ConnectionSession(ActorBase):
             if not isinstance(content, int | Exception):
                 if throttle is not None:
                     throttle.answered(url)
-                break
+                return handler.parse(handler.pre_parse(content))
             self._log_miss("Failed Try", content, handler, attempt, "RETRY", url)
             if throttle is not None and handler.is_refusal(content):
                 throttle.refused(f"{url}: {_parse_exception(content)['e_msg']}", url)
                 refusals += 1
             elif handler.is_session_broken(content):
                 raise BrokenSessionError(f"error: {content}".split("\n")[0])
-        else:
-            # a url refused on every attempt fails for this run, and the session
-            # starts over before the next one
-            if refusals:
-                self._broken_handlers.add(handler.name)
-            if throttle is not None and refusals == handler.max_retries:
-                throttle.set_aside(url)
-            raise ConnectionError(f"request resulted in error with status {content}")
-        return handler.parse(handler.pre_parse(content))
+            elif content in GONE_STATUSES:
+                break
+        # a refusal fails the url for this run, and the session starts over
+        # before the next one; a url refused on every attempt is set aside
+        if refusals:
+            self._broken_handlers.add(handler.name)
+        if throttle is not None and refusals == handler.max_retries:
+            throttle.set_aside(url)
+        raise ConnectionError(f"request resulted in error with status {content}")
 
     def proc_result(self, handler: ANY_HANDLER_T, url: str, out, status: str) -> list:
         event = CollEvent(

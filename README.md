@@ -238,7 +238,7 @@ soup = get_soup("https://example.com", browser=True, headless=True)
 | `proxy_cls` | `type[ProxyBase]` | Proxy rotation for this handler (see Proxies) |
 | `pace` | `Pace \| None` | Paces every request on the handler's route, slowing at refusals (see Pace) |
 | `max_in_parallel` | `int \| None` | Max concurrent requests for this handler |
-| `max_retries` | `int` | Attempts per URL, the first one included, before it is marked failed |
+| `max_retries` | `int` | Attempts per URL, the first one included, before it is marked failed; a status of `url_handler.GONE_STATUSES` that neither `is_refusal` nor `is_session_broken` claims fails it at once |
 | `restart_session_after` | `int` | Restart the session after this many requests |
 | `headless` | `bool` | Browser handlers: run Chrome without a window |
 | `eager` | `bool` | Browser handlers: eager page-load strategy |
