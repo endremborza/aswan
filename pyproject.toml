@@ -17,6 +17,7 @@ scripts = {aswan = "aswan.cli:main"}
 relay = ["flask", "flask-cors"]
 soup = ["beautifulsoup4"]
 browser = ["selenium"]
+socks = ["requests[socks]"]
 monitor = ["dash", "dash-bootstrap-components"]
 legacy = ["pyyaml"]
 test = ["branthebuilder", "pytest-timeout"]
