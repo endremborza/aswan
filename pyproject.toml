@@ -9,7 +9,7 @@ dependencies = [
     "requests",
     "sqlalchemy",
     "atqo>=2.1.0",
-    "dirark>=0.4.1,<0.5",
+    "dirark>=1.1.0,<1.2",
     "protocli",
 ]
 scripts = {aswan = "aswan.cli:main"}

@@ -179,6 +179,16 @@ for event in depot.get_handler_events(
     print(event.status, event.url)
 ```
 
+`.content` reads one object at a time. Objects are packed in the order they were collected, and a later run that collects unchanged content points back at the object an earlier run stored, so reading many events' content one by one decodes a frame of the store for most of them. `read_contents` reads a batch in the order the store holds it instead, decoding each frame once, and pairs each event with its content:
+
+```python
+events = depot.get_handler_events(ProductHandler, only_latest=False)
+for event, data in depot.read_contents(events):
+    ...
+```
+
+Constructing a `Project` or an `AswanDepot` creates nothing on disk; reading a depot never writes to it, so a depot on a read-only mount reads like any other.
+
 ### Remote Sync
 
 Sync a depot with a remote copy for distributed collection or backup. Push/pull shell out to the system `rsync` binary (Linux-only by design), so any target `rsync` understands works — a local path or `user@host:/path`; the depot lives at `<remote>/<depot name>`.
