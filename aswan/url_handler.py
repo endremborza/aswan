@@ -129,7 +129,7 @@ class RequestHandler(UrlHandlerBase):
         # for determining to restart the session,
         # or proceed with handling connection error
         if isinstance(result, int):
-            return result != 404
+            return result not in GONE_STATUSES
         return True
 
 
