@@ -1,6 +1,16 @@
 import json
+import os
 from functools import partial
+from pathlib import Path
 from urllib.parse import ParseResult, parse_qsl, unquote, urlencode, urlparse
+
+
+def replace_text(path: Path, text: str) -> None:
+    """Write ``path`` whole through a temp file renamed over it, so a reader
+    meanwhile sees the old text or the new."""
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 def is_subclass(kls, base):

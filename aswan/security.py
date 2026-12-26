@@ -1,7 +1,6 @@
 import base64
 import json
 import logging
-import os
 import random
 import socket
 import subprocess
@@ -16,6 +15,7 @@ from functools import cached_property
 
 from .constants import CONFIG_PATH, ONE_YEAR, STATE_PATH
 from .exceptions import TunnelError
+from .utils import replace_text
 
 logger = logging.getLogger(__name__)
 
@@ -117,10 +117,7 @@ class ProxyBase:
             expired = True
 
         if expired:
-            # replaced whole, as other workers read it meanwhile
-            tmp = ppath.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(self._load_host_list()))
-            os.replace(tmp, ppath)
+            replace_text(ppath, json.dumps(self._load_host_list()))
 
     def _get_path(self):
         file_path = CONFIG_PATH / f"{type(self).__name__}-hosts.json"
