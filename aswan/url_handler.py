@@ -124,16 +124,16 @@ class UrlHandlerBase:
 
 
 class RequestHandler(UrlHandlerBase):
-    def parse(self, blob):
+    def parse(self, blob: Any) -> Any:
         return blob
 
-    def handle_driver(self, session: "requests.Session"):
+    def handle_driver(self, session: "requests.Session") -> Any:
         """runs before get. can set/update cookies/headers"""
 
-    def start_session(self, session: "requests.Session"):
+    def start_session(self, session: "requests.Session") -> None:
         """starts session if no browser needed"""
 
-    def is_session_broken(self, result: "int | Exception"):
+    def is_session_broken(self, result: "int | Exception") -> bool:
         """either response code, or exception"""
         # for determining to restart the session,
         # or proceed with handling connection error
@@ -146,16 +146,16 @@ class BrowserHandler(UrlHandlerBase):
     headless: bool = False
     eager: bool = False
 
-    def parse(self, source):
+    def parse(self, source: Any) -> Any:
         return source
 
-    def handle_driver(self, driver: "Chrome"):
+    def handle_driver(self, driver: "Chrome") -> Any:
         """runs after get. if returns something, that is forwarded to parse"""
 
-    def start_session(self, browser: "Chrome"):
+    def start_session(self, browser: "Chrome") -> None:
         """start session if browser is needed"""
 
-    def is_session_broken(self, result: Exception):
+    def is_session_broken(self, result: Exception) -> bool:
         """exception when getting source
 
         if error occurs during handle browser, it comes here
@@ -191,18 +191,18 @@ class RelayHandler(UrlHandlerBase):
         """command issued after the response arrives, may derive from it"""
         return None
 
-    def parse(self, response: bytes):
+    def parse(self, response: bytes) -> Any:
         resp_dic: dict = json.loads(response)
         self.register_links_to_handler(resp_dic.get(RELAY_REG_K, []))
         return resp_dic[RELAY_CONTENT_K]
 
-    def handle_driver(self, _):
+    def handle_driver(self, _: Any) -> Any:
         pass
 
-    def start_session(self, _):
+    def start_session(self, _: Any) -> None:
         pass
 
-    def is_session_broken(self, result: "int | Exception"):
+    def is_session_broken(self, result: "int | Exception") -> bool:
         return False
 
 
@@ -210,22 +210,22 @@ ANY_HANDLER_T = RequestHandler | BrowserHandler | RelayHandler
 
 
 class _SoupMixin:
-    def pre_parse(self, blob: bytes):
+    def pre_parse(self, blob: bytes) -> "BeautifulSoup":
         from bs4 import BeautifulSoup
 
         return BeautifulSoup(blob, "html.parser")
 
-    def parse(self, soup: "BeautifulSoup"):
+    def parse(self, soup: "BeautifulSoup") -> Any:
         """parse bs4 soup"""
         return soup
 
 
 class _JsonMixin:
-    def pre_parse(self, blob: bytes):
+    def pre_parse(self, blob: bytes) -> Any:
         return json.loads(blob)
 
-    def parse(self, obj: dict):
-        """if parses_json is true"""
+    def parse(self, obj: Any) -> Any:
+        """parse the decoded json"""
         return obj
 
 
