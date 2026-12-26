@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from aswan import AswanDepot, Project, pace, security
-from aswan.constants import ALERT_ENV_VAR
+from aswan.constants import ALERT_ENV_VAR, CONFIG_PATH, STATE_PATH
 from aswan.models import Base
 from aswan.tests.godel_src.app import godel_app_creator, test_app_default_port
 from aswan.tests.proxy_src import proxy_app_creator, proxy_port
@@ -85,9 +85,14 @@ class AppRunner:
 
 @pytest.fixture(autouse=True)
 def _own_state(tmp_path, monkeypatch):
-    """Keep tests off the user's route state and alert command."""
-    monkeypatch.setattr(pace, "STATE_PATH", tmp_path / "state")
-    monkeypatch.setattr(security, "STATE_PATH", tmp_path / "state")
+    """Keep tests, and the worker processes they start, off the user's route
+    state, proxy host lists and alert command."""
+    xdg_state, xdg_config = tmp_path / "xdg-state", tmp_path / "xdg-config"
+    monkeypatch.setenv("XDG_STATE_HOME", str(xdg_state))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_config))
+    monkeypatch.setattr(pace, "STATE_PATH", xdg_state / STATE_PATH.name)
+    monkeypatch.setattr(security, "STATE_PATH", xdg_state / STATE_PATH.name)
+    monkeypatch.setattr(security, "CONFIG_PATH", xdg_config / CONFIG_PATH.name)
     monkeypatch.delenv(ALERT_ENV_VAR, raising=False)
 
 

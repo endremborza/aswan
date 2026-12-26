@@ -116,8 +116,7 @@ def test_read_contents_pairs_events_with_contents(test_depot: aswan.AswanDepot):
     ]
 
 
-def test_constructing_and_reading_creates_nothing(tmp_path, monkeypatch):
-    monkeypatch.setattr(aswan.security, "CONFIG_PATH", tmp_path / "config")
+def test_constructing_and_reading_creates_nothing(tmp_path):
     depot = aswan.Project("never-run", tmp_path / "depots").depot
     assert list(depot.get_handler_events()) == []
     assert list(depot.get_handler_events(from_current=True)) == []

@@ -17,7 +17,9 @@ HEADERS = {
 DEPOT_ROOT_ENV_VAR = "ASWAN_DEPOT_ROOT"
 REMOTE_ENV_VAR = "ASWAN_REMOTE"
 DEFAULT_DEPOT_ROOT = Path.home() / "aswan-depots"
-CONFIG_PATH = Path.home() / ".config" / "aswan"
+CONFIG_PATH = (
+    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "aswan"
+)
 STATE_PATH = (
     Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "aswan"
 )

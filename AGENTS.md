@@ -19,7 +19,7 @@ Parallel web data collection framework. Pulls URLs through a pool of worker acto
 - `aswan/_relay_session.py` — `RelaySession`, the external-fetch bridge. Per url: issue `make_command(url)`, await the worker's POST on the `[relay]` HTTP port (Flask in a worker thread) for at most `relay_timeout` seconds, then issue `make_followup(response)`. Pull-based workers poll `GET /url`. A response that lands after an attempt timed out answers the next attempt.
 - `aswan/cli.py` — the `aswan` console script, typed handlers dispatched by protocli: `monitor` (the dashboard; depot names complete from `depot_root()`), `migrate` and `pace` (every route's pace; `--resume` lifts a depot's stops). `aswan --help-all` prints every usage.
 - `aswan/monitor_app.py` — Dash dashboard (`[monitor]` extra).
-- `conftest.py` — function-scoped `test_depot` / `test_project` (under `tmp_path`) and session-scoped `godel_test_app` / `test_proxy` servers.
+- `conftest.py` — function-scoped `test_depot` / `test_project` (under `tmp_path`), session-scoped `godel_test_app` / `test_proxy` servers, and the autouse `_own_state`, which points `XDG_STATE_HOME`, `XDG_CONFIG_HOME` (so the worker processes a test starts too) and the alert command away from the user's.
 - `aswan/tests/helpers.py` — `get_cev`, `seed_run`, `statuses` for building and inspecting real depots in tests.
 - `aswan/tests/godel_src/` — the integration test fixture: a Flask app serving fake Wikipedia pages, plus handlers exercising every code path. `tests/integration/test_godel.py` is the end-to-end test: test run, real runs, commits, push/pull to a local remote and a replica's replayed status.
 
