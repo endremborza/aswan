@@ -13,6 +13,7 @@ def godel_app_creator():  # pragma: no cover
     app.route("/test_page/<path:path>")(send_file)
     app.route("/test_param")(get_param)
     app.route("/test_post")(get_post_param)
+    app.route("/test_challenge")(send_challenge)
     return app
 
 
@@ -26,3 +27,7 @@ def get_param():  # pragma: no cover
 
 def get_post_param():  # pragma: no cover
     return request.form.get("param")
+
+
+def send_challenge():  # pragma: no cover
+    return "", 202, {"x-amzn-waf-action": "challenge"}

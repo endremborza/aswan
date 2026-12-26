@@ -2,6 +2,7 @@ import logging
 import sys
 import time
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 
 import requests
@@ -32,6 +33,10 @@ EXCEPTION_STATUSES = {
     BrokenSessionError: Statuses.SESSION_BROKEN,
 }
 DEFAULT_EXCEPTION_STATUS = Statuses.PARSING_ERROR
+# Statuses whose body is the requested resource. Any other is a failed fetch that
+# reports its status, 202 Accepted (a bot challenge's answer, e.g. AWS WAF's) and
+# the bodiless 204 and 205 included.
+CONTENT_STATUSES = frozenset({HTTPStatus.OK, HTTPStatus.NON_AUTHORITATIVE_INFORMATION})
 
 
 @dataclass
@@ -256,7 +261,7 @@ class RequestSession:
     def get_response_content(self, handler: ANY_HANDLER_T, url: str):
         handler.handle_driver(self.driver)
         resp = self.driver.get(url)
-        if resp.ok:
+        if resp.status_code in CONTENT_STATUSES:
             return resp.content
         return resp.status_code
 

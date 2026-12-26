@@ -91,6 +91,23 @@ def test_404_err(tmp_path, godel_test_app, test_proxy):
     assert uhr.status == Statuses.SESSION_BROKEN
 
 
+def test_a_202_challenge_is_a_failed_fetch(tmp_path, godel_test_app):
+    class H(RequestSoupHandler):
+        max_retries = 1
+
+        def parse(self, soup: "BeautifulSoup"):
+            raise AssertionError("a challenge reached parse")
+
+        def is_session_broken(self, result: "int | Exception") -> bool:
+            return False
+
+    s = _Setup(tmp_path, H, _CHALLENGE_URL)
+    s.run()
+    uhr = s.get_res()
+    assert uhr.status == Statuses.CONNECTION_ERROR
+    assert uhr.content["e_msg"].endswith("202")
+
+
 def test_url_params(godel_test_app):
     cm = ConnectionSession()
 
