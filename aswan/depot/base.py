@@ -2,7 +2,8 @@ import json
 import os
 import time
 import zipfile
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from functools import partial, wraps
@@ -207,7 +208,7 @@ class AswanDepot:
                 self._extract_status_db(tmp_curr.root)
             tmp_curr.setup()
             for run_name in sorted(missing, key=_run_start_ts):
-                tmp_curr.integrate_events(self._get_run_events(run_name, True))
+                tmp_curr.integrate_events(self._get_run_events(run_name))
             return self._write_status(tmp_curr.db_path, integrated | missing)
 
     def get_all_run_ids(self) -> set[str]:
@@ -248,7 +249,12 @@ class AswanDepot:
         from_current: bool = False,
         past_runs: "None | int | Iterable[str]" = None,
         post_status: "Status | None" = None,
-    ) -> "Iterable[ParsedCollectionEvent]":
+    ) -> "Iterator[ParsedCollectionEvent]":
+        """Collection events, most recent run first and most recent first within it.
+
+        Handler and status are read from the event file names, so an event of
+        another handler or status is skipped without being read.
+        """
         urls: set[str] = set()
         handler_name = (
             handler
@@ -256,30 +262,53 @@ class AswanDepot:
             else handler.__name__
         )
 
-        def _filter(ev: CollEvent) -> bool:
+        def _selected(ev: "CollEvent | RegEvent") -> bool:
             return (
-                ((handler_name is None) or (ev.handler == handler_name))
+                isinstance(ev, CollEvent)
+                and ((handler_name is None) or (ev.handler == handler_name))
                 and ((not only_successful) or (ev.status in SUCCESS_STATUSES))
-                and ((not only_latest) or (ev.extend().url not in urls))
             )
 
         if post_status is not None:
             past_runs = self.get_all_run_ids() - set(post_status.integrated_runs)
 
         if from_current:
-            event_iters = [map(partial_read_path, self.current.events.iterdir())]
+            current = self.current.events
+            paths = current.iterdir() if current.exists() else ()
+            event_iters = [filter(_selected, map(partial_read_path, paths))]
         elif isinstance(past_runs, int):
-            event_iters = islice(self._iter_runs(), past_runs)
+            event_iters = islice(self._iter_runs(_selected), past_runs)
         elif past_runs is None:
-            event_iters = self._iter_runs()
+            event_iters = self._iter_runs(_selected)
         else:
-            event_iters = map(self._get_run_events, sorted(past_runs, reverse=True))
+            runs = sorted(past_runs, reverse=True)
+            event_iters = (self._get_run_events(r, _selected) for r in runs)
 
         for ev_iter in event_iters:
-            for ev in filter(_filter, get_sorted_coll_events(ev_iter)):
-                yield ParsedCollectionEvent(ev, self.object_store)
+            for ev in get_sorted_coll_events(ev_iter):
                 if only_latest:
+                    if ev.extend().url in urls:
+                        continue
                     urls.add(ev.url)
+                yield ParsedCollectionEvent(ev, self.object_store)
+
+    def read_contents(
+        self, events: Iterable["ParsedCollectionEvent"]
+    ) -> "Iterator[tuple[ParsedCollectionEvent, Any]]":
+        """Each event with its `content`, in the order the object store holds them.
+
+        Each frame of the store is decoded once, whatever the order of `events`;
+        reading `content` event by event decodes a frame for every object the
+        frame cache misses. Events without output come first, with None.
+        """
+        by_name: dict[str, list[ParsedCollectionEvent]] = defaultdict(list)
+        for ev in events:
+            by_name[ev.cev.extend().output_file].append(ev)
+        for ev in by_name.pop("", []):
+            yield ev, None
+        for name, content in self.object_store.read_many(by_name):
+            for ev in by_name[name]:
+                yield ev, content
 
     def merge(self, other: "AswanDepot") -> None:
         """Merge another depot's runs and objects into this depot in-place."""
@@ -319,22 +348,27 @@ class AswanDepot:
         self.status_runs.write_text(json.dumps(sorted(runs)))
         return Status(integrated_runs=sorted(runs))
 
-    def _iter_runs(self) -> "Iterable[Iterable[CollEvent]]":
+    def _iter_runs(
+        self, keep: "Callable[[CollEvent | RegEvent], bool]"
+    ) -> "Iterator[Iterator[CollEvent | RegEvent]]":
         runs: list = []
         for run_path in self.runs_path.glob("*"):
             heappush(runs, (-_run_start_ts(run_path.name), run_path.name))
         while runs:
             _, run_name = heappop(runs)
-            yield self._get_run_events(run_name)
+            yield self._get_run_events(run_name, keep)
 
-    def _get_run_events(self, run_name: str, extend: bool = True):
+    def _get_run_events(
+        self,
+        run_name: str,
+        keep: "Callable[[CollEvent | RegEvent], bool]" = lambda _: True,
+    ) -> "Iterator[CollEvent | RegEvent]":
+        """The events `keep` passes on their file-name fields, read in full."""
         with _zipfile_open(self.runs_path / run_name / EVENTS_ZIP, "r") as zf:
-            for event in zf.filelist:
-                if extend:
-                    yield partial_read(event.filename, partial(zf.read, event)).extend()
-                else:
-                    _fun = partial(_read_event_blob, self.runs_path, run_name, event)
-                    yield partial_read(event.filename, _fun)
+            for info in zf.filelist:
+                event = partial_read(info.filename, partial(zf.read, info))
+                if keep(event):
+                    yield event.extend()
 
 
 class ParsedCollectionEvent:
@@ -367,11 +401,6 @@ def get_sorted_coll_events(event_iterator: Iterable) -> "Iterable[CollEvent]":
             heappush(coll_evs, ev)
     while coll_evs:
         yield heappop(coll_evs)
-
-
-def _read_event_blob(root: Path, dirname: str, event_name) -> bytes:
-    with _zipfile_open(root / dirname / EVENTS_ZIP, "r") as zf:
-        return zf.read(event_name)
 
 
 def _run_start_ts(run_name: str) -> float:

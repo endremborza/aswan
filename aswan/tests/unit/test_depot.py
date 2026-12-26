@@ -62,10 +62,58 @@ def test_getting_latest_run(test_depot: aswan.AswanDepot):
     first_status = test_depot.save_current()  # returns Status object
     test_depot.current.purge()
     test_depot.init_w_complete()
-    test_depot.current.integrate_events([get_cev(output_file="of-y")])
+    test_depot.current.integrate_events([get_cev(output_file="of-y", timestamp=7)])
     test_depot.save_current()
-    assert next(test_depot.get_handler_events()).cev.output_file == "of-y"
+    latest = next(test_depot.get_handler_events())
+    assert latest.cev.output_file == "of-y"
+    assert latest.timestamp == 7
     assert len(list(test_depot.get_handler_events(post_status=first_status))) == 1
+
+
+def test_handler_events_read_only_the_selected_events(test_depot: aswan.AswanDepot):
+    kept = get_cev(handler="A")
+    unreadable = [
+        get_cev(handler="B"),
+        get_cev(handler="A", status=Statuses.PARSING_ERROR),
+        RegEvent("link-2", "A"),
+    ]
+    run_dir = test_depot.runs_path / "1000-unreadable"
+    run_dir.mkdir()
+    with zipfile.ZipFile(run_dir / EVENTS_ZIP, "w") as zf:
+        zf.writestr(*kept.encode())
+        for ev in unreadable:
+            zf.writestr(ev.encode()[0], b"\xff")
+    events = list(test_depot.get_handler_events("A", only_latest=False))
+    assert [ev.url for ev in events] == [kept.url]
+
+
+def test_read_contents_pairs_events_with_contents(test_depot: aswan.AswanDepot):
+    store = test_depot.object_store
+    shared, own = store.dump({"shared": 1}), store.dump("own")
+    events = [
+        get_cev(url="u1", output_file=shared),
+        get_cev(url="u2", output_file=shared),
+        get_cev(url="u3", output_file=own),
+        get_cev(url="u4", output_file=""),
+    ]
+    test_depot.current.integrate_events(events)
+    test_depot.save_current()
+    pairs = test_depot.read_contents(test_depot.get_handler_events(only_latest=False))
+    assert sorted((ev.url, str(c)) for ev, c in pairs) == [
+        ("u1", "{'shared': 1}"),
+        ("u2", "{'shared': 1}"),
+        ("u3", "own"),
+        ("u4", "None"),
+    ]
+
+
+def test_constructing_and_reading_creates_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(aswan.security, "CONFIG_PATH", tmp_path / "config")
+    depot = aswan.Project("never-run", tmp_path / "depots").depot
+    assert list(depot.get_handler_events()) == []
+    assert list(depot.get_handler_events(from_current=True)) == []
+    assert not depot.object_store.has("0" * 128 + ".json")
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_parallel_proc(test_depot: aswan.AswanDepot):

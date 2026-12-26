@@ -165,7 +165,7 @@ for event in depot.get_handler_events():
 
 **Filtering events:**
 
-`get_handler_events` selects and filters; each yielded `ParsedCollectionEvent` exposes `.url`, `.handler_name`, `.status`, and `.content`. Pass `from_current=True` to read the uncommitted (or test) run instead of the committed history.
+`get_handler_events` selects and filters, most recent run first and most recent event first within each; each yielded `ParsedCollectionEvent` exposes `.url`, `.handler_name`, `.status`, `.timestamp` and `.content`. Handler and status are part of each event's file name, so events of other handlers or statuses are skipped without being read. Pass `from_current=True` to read the uncommitted (or test) run instead of the committed history.
 
 ```python
 # successful events for one handler, latest per URL (the defaults)
