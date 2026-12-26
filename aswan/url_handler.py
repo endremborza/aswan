@@ -1,13 +1,15 @@
 import json
 import random
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 
 import requests
 
 from .constants import RELAY_CONTENT_K, RELAY_PORT, RELAY_REG_K
 from .models import RegEvent
+from .pace import Pace, Throttle
 from .resources import CPU_BROWSER, CPU_SIMPLE, DISPLAY, MCPU
 from .security import DEFAULT_PROXY, ProxyBase
 from .utils import add_url_params
@@ -16,9 +18,11 @@ if TYPE_CHECKING:
     from bs4 import BeautifulSoup  # pragma: no cover
     from selenium.webdriver import Chrome  # pragma: no cover
 
+GONE_STATUSES = frozenset({HTTPStatus.NOT_FOUND, HTTPStatus.GONE})
+
 
 class UrlHandlerBase:
-    test_urls: Iterable[str] = []
+    test_urls: Iterable[str] = ()
     url_root: str | None = None
     proxy_cls: type[ProxyBase] = DEFAULT_PROXY
 
@@ -27,19 +31,23 @@ class UrlHandlerBase:
     initiation_retries: int = 2
     wait_on_initiation_fail: int = 20
     restart_session_after: int = 50
+    # With a pace, every attempt waits its turn on the route, and the session
+    # gives a worker's copy the route's throttle (also for ``handle_driver``).
+    pace: Pace | None = None
+    throttle: Throttle | None = None
 
     def __init__(self):
         self.proxy = self.proxy_cls()
         self._registered_links = []
         self._url: str | None = None
 
-    def set_url(self, url):
+    def set_url(self, url: str) -> None:
         self._url = url
 
-    def pre_parse(self, blob):
+    def pre_parse(self, blob: Any) -> Any:
         return blob
 
-    def load_cache(self, url):
+    def load_cache(self, url: str) -> Any:
         return None
 
     def register_links_to_handler(
@@ -98,6 +106,13 @@ class UrlHandlerBase:
     @property
     def name(self):
         return type(self).__name__
+
+    def is_refusal(self, result: "int | Exception") -> bool:
+        """Whether a failed attempt counts against the route's pace: any status
+        but ``GONE_STATUSES``, and any network error."""
+        if isinstance(result, int):
+            return result not in GONE_STATUSES
+        return isinstance(result, OSError)
 
     @staticmethod
     def get_retry_sleep_time():

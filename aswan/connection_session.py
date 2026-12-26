@@ -15,8 +15,9 @@ from .constants import (
 )
 from .depot import AswanDepot
 from .exceptions import AswanConnectionError as ConnectionError
-from .exceptions import BrokenSessionError
+from .exceptions import BrokenSessionError, RouteStopped
 from .models import CollEvent
+from .pace import Claim, Throttle, claim
 from .security import DEFAULT_PROXY, ProxyBase
 from .url_handler import (
     ANY_HANDLER_T,
@@ -59,6 +60,7 @@ class ConnectionSession(ActorBase):
         self.is_browser = is_browser
         self.eager = eager
         self._proxy = proxy_cls()
+        self._depot_name = None if depot_path is None else depot_path.name
         # Workers only touch the object store (content-addressed, no SQLite
         # contention) and the events dir (also content-addressed filenames).
         # SQLite is owned exclusively by the main process; events ride back
@@ -85,12 +87,19 @@ class ConnectionSession(ActorBase):
         self._broken_handlers = set()
         self._handler_cache: dict[str, ANY_HANDLER_T] = {}
         self._num_queries = 0
+        self._dead_routes: set[str] = set()
+        # with every route stopped, the first paced request ends the run
+        routes = self._proxy.routes
+        self._take(claim(self._depot_name, routes) or Claim(routes[0]))
         self.session.start(self._proxy)
 
     def consume(self, task: HandlingTask):
         # MultiProcAPI pickles task per dispatch, so handler state would reset
         # every call without this cache.
-        handler = self._handler_cache.setdefault(task.handler.name, task.handler)
+        handler = self._handler_cache.get(task.handler.name)
+        if handler is None:
+            handler = self._handler_cache[task.handler.name] = task.handler
+            self._pace(handler)
         handler_name = handler.name
         if (handler_name in self._broken_handlers) or (
             handler.restart_session_after < self._num_queries
@@ -111,7 +120,12 @@ class ConnectionSession(ActorBase):
         else:
             handler.set_url(task.url)
             time.sleep(handler.get_sleep_time())
-            out, status = self._get_out_and_status(handler, task.url)
+            try:
+                out, status = self._get_out_and_status(handler, task.url)
+            except RouteStopped:
+                if not self._next_route():
+                    raise
+                return self.consume(task)
             if status == Statuses.SESSION_BROKEN:
                 self._broken_handlers.add(handler_name)
             self._num_queries += 1
@@ -119,6 +133,7 @@ class ConnectionSession(ActorBase):
 
     def stop(self):
         self.session.stop()
+        self._claim.release()
 
     def get_parsed_response(
         self, url, handler: ANY_HANDLER_T | None = None, params: dict | None = None
@@ -127,15 +142,24 @@ class ConnectionSession(ActorBase):
             handler = RequestSoupHandler()
         if params:
             url = add_url_params(url, params)
+        throttle = handler.throttle
         for attempt in range(handler.max_retries):
+            if throttle is not None:
+                throttle.before_request()
             try:
                 content = self.session.get_response_content(handler, url)
-                if not isinstance(content, int):
-                    # int is non 200 response code
-                    break
+            except RouteStopped:
+                raise
             except Exception as e:
                 content = e
+            # an int is the status of a response without content
+            if not isinstance(content, int | Exception):
+                if throttle is not None:
+                    throttle.answered()
+                break
             self._log_miss("Failed Try", content, handler, attempt, "RETRY", url)
+            if throttle is not None and handler.is_refusal(content):
+                throttle.refused(f"{url}: {_parse_exception(content)['e_msg']}")
             if handler.is_session_broken(content):
                 raise BrokenSessionError(f"error: {content}".split("\n")[0])
             time.sleep(handler.get_retry_sleep_time())
@@ -157,6 +181,32 @@ class ConnectionSession(ActorBase):
                 e.dump(self.events_dir)
         return events
 
+    def _take(self, claimed: Claim) -> None:
+        self._claim = claimed
+        self._proxy.take_route(claimed.route)
+
+    def _pace(self, handler: ANY_HANDLER_T) -> None:
+        if handler.pace is not None:
+            handler.throttle = Throttle(
+                handler.pace, self._depot_name, self._claim.route
+            )
+
+    def _next_route(self) -> bool:
+        """Leave the stopped route for a live one; False when none is left."""
+        self._dead_routes.add(self._claim.route)
+        self._claim.release()
+        claimed = claim(self._depot_name, self._proxy.routes, self._dead_routes)
+        if claimed is None:
+            return False
+        logger.warning(
+            "route %s stopped, moving to %s", self._claim.route, claimed.route
+        )
+        self._take(claimed)
+        self._restart(new_proxy=False)
+        for handler in self._handler_cache.values():
+            self._pace(handler)
+        return True
+
     def _restart(self, new_proxy=True):
         self.session.stop()
         if new_proxy:
@@ -170,6 +220,8 @@ class ConnectionSession(ActorBase):
         try:
             out = self.get_parsed_response(url, handler)
             status = Statuses.PROCESSED
+        except RouteStopped:
+            raise
         except Exception as e:
             out = _parse_exception(e)
             status = EXCEPTION_STATUSES.get(type(e), DEFAULT_EXCEPTION_STATUS)

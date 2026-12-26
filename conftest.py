@@ -11,7 +11,8 @@ import requests
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from aswan import AswanDepot, Project
+from aswan import AswanDepot, Project, pace, security
+from aswan.constants import ALERT_ENV_VAR
 from aswan.models import Base
 from aswan.tests.godel_src.app import godel_app_creator, test_app_default_port
 from aswan.tests.proxy_src import proxy_app_creator, proxy_port
@@ -80,6 +81,14 @@ class AppRunner:
         self._process.kill()
         self._process.join()
         self._process.close()
+
+
+@pytest.fixture(autouse=True)
+def _own_state(tmp_path, monkeypatch):
+    """Keep tests off the user's route state and alert command."""
+    monkeypatch.setattr(pace, "STATE_PATH", tmp_path / "state")
+    monkeypatch.setattr(security, "STATE_PATH", tmp_path / "state")
+    monkeypatch.delenv(ALERT_ENV_VAR, raising=False)
 
 
 @pytest.fixture(scope="session")

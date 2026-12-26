@@ -1,3 +1,4 @@
+import pytest
 from bs4 import BeautifulSoup
 
 import aswan.tests.godel_src.handlers as ghandlers
@@ -5,15 +6,20 @@ from aswan import (
     AswanDepot,
     BrokenSessionError,
     BrowserSoupHandler,
+    Pace,
     RequestJsonHandler,
     RequestSoupHandler,
+    RouteStopped,
     Statuses,
+    pace,
 )
 from aswan.connection_session import ConnectionSession, HandlingTask
+from aswan.security import NoProxy
 from aswan.tests.godel_src.app import test_app_default_address
 
 _URL = f"{test_app_default_address}/test_page/Axiom.html"
 _404_URL = f"{test_app_default_address}/test_page/Nonexistent"
+_CHALLENGE_URL = f"{test_app_default_address}/test_challenge"
 
 
 class _Setup:
@@ -117,3 +123,37 @@ def test_url_params(godel_test_app):
         params={"param": r'{"s":10}'},
     )
     assert out == {"s": 10}
+
+
+def test_a_paced_handler_counts_refusals_but_not_gone_pages(tmp_path, godel_test_app):
+    class Paced(RequestSoupHandler):
+        pace = Pace(interval=0, wait=0)
+        max_retries = 1
+
+    route = pace.route_path("depot", "proxy-NoProxy")
+    for url, level in [(_404_URL, 0), (_CHALLENGE_URL, 1)]:
+        _Setup(tmp_path, Paced, url).run()
+        assert pace.read_state(route).level == level
+
+
+class _TwoRoutes(NoProxy):
+    @property
+    def routes(self) -> list[str]:
+        return ["proxy-a", "proxy-b"]
+
+
+def test_a_session_moves_off_a_stopped_route_until_none_is_left(
+    tmp_path, godel_test_app
+):
+    class Paced(RequestSoupHandler):
+        proxy_cls = _TwoRoutes
+        pace = Pace(interval=0, wait=0, levels=0)
+        max_retries = 1
+
+    depot = AswanDepot("depot", tmp_path)
+    session = ConnectionSession(depot_path=depot.root, proxy_cls=_TwoRoutes)
+    with pytest.raises(RouteStopped):
+        session.consume(HandlingTask(Paced(), _CHALLENGE_URL))
+    states = pace.route_states("depot").values()
+    assert len(states) == len(_TwoRoutes().routes)
+    assert all(state.stopped for state in states)

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 HEADERS = {
@@ -17,6 +18,10 @@ DEPOT_ROOT_ENV_VAR = "ASWAN_DEPOT_ROOT"
 REMOTE_ENV_VAR = "ASWAN_REMOTE"
 DEFAULT_DEPOT_ROOT = Path.home() / "aswan-depots"
 CONFIG_PATH = Path.home() / ".config" / "aswan"
+STATE_PATH = (
+    Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "aswan"
+)
+ALERT_ENV_VAR = "ASWAN_ALERT_COMMAND"
 
 
 ONE_MINUTE = 60

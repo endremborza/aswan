@@ -56,4 +56,40 @@ def _migrate(
     return 1 if report.broken else None
 
 
-main = Dispatcher("aswan", {"monitor": _monitor, "migrate": _migrate}).run
+def _pace(
+    depot: Annotated[str, Complete(_depot_names)] = "", *, resume: bool = False
+) -> int | None:
+    """Print every route's pace, or resume a depot's stopped routes.
+
+    A route's pace is its level, its answered streak, the time before which no
+    request goes out on it and, once stopped, why.
+
+    Args:
+        depot: only this depot's routes
+        resume: lift the stop off the depot's stopped routes; they keep their
+            level, so each stops again at its first refusal
+    """
+    from datetime import datetime
+
+    from . import pace
+
+    if resume:
+        if not depot:
+            print("--resume takes a depot")
+            return 2
+        for path in pace.resume(depot):
+            print(f"resumed {path.parent.name}/{path.stem}")
+        return None
+    for path, state in pace.route_states(depot or None).items():
+        until = datetime.fromtimestamp(state.not_before).strftime("%Y-%m-%d %H:%M:%S")
+        stopped = f" STOPPED {state.stopped}" if state.stopped else ""
+        print(
+            f"{path.parent.name}/{path.stem} level={state.level} "
+            f"streak={state.streak} not_before={until}{stopped}"
+        )
+    return None
+
+
+main = Dispatcher(
+    "aswan", {"monitor": _monitor, "migrate": _migrate, "pace": _pace}
+).run

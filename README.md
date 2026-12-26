@@ -235,6 +235,7 @@ soup = get_soup("https://example.com", browser=True, headless=True)
 | `url_root` | `str \| None` | Base URL for resolving relative links |
 | `test_urls` | `list[str]` | URLs used during `test_run=True` |
 | `proxy_cls` | `type[ProxyBase]` | Proxy rotation for this handler (see Proxies) |
+| `pace` | `Pace \| None` | Paces every request on the handler's route, slowing at refusals (see Pace) |
 | `max_in_parallel` | `int \| None` | Max concurrent requests for this handler |
 | `max_retries` | `int` | Attempts per URL, the first one included, before it is marked failed |
 | `restart_session_after` | `int` | Restart the session after this many requests |
@@ -248,7 +249,8 @@ soup = get_soup("https://example.com", browser=True, headless=True)
 | `parse(content)` | `(soup/dict/bytes) -> Any` | Extract and return data from fetched content |
 | `handle_driver(session)` | `(Session or Chrome) -> Any` | Request handlers: runs before each request, e.g. to set headers or cookies. Browser handlers: runs after the page loads; a non-`None` return replaces the page source as the content passed to `parse` |
 | `start_session(session)` | `(Session or Chrome) -> None` | One-time session initialization |
-| `is_session_broken(result)` | `(int or Exception) -> bool` | Whether a failure warrants restarting the session |
+| `is_session_broken(result)` | `(int or Exception) -> bool` | Whether a failure warrants restarting the session. A request handler's fetch delivers content only on 200 or 203; any other status, a bot challenge's 202 included, arrives here as an int |
+| `is_refusal(result)` | `(int or Exception) -> bool` | With a `pace`: whether a failed attempt counts against the route. Any status but those of `url_handler.GONE_STATUSES`, and any `OSError` (every `requests` error is one) |
 | `load_cache(url)` | `(str) -> Any \| None` | Return pre-collected data to skip the fetch (and `parse`); status becomes `CACHE_LOADED`. Useful for offline replay or seeding a depot with results gathered elsewhere |
 
 ### Registering URLs from within parse()
@@ -301,6 +303,30 @@ uv run --extra legacy aswan migrate ~/old-depots/my-project ~/aswan-depots/my-pr
 ```
 
 The target is created if missing. Runs it already holds are skipped, so the same command resumes an interrupted migration, pulls new runs from a still-legacy live depot, and merges several copies of one depot into one target. The events of the legacy `current-run` become a run of their own. A run with a missing or unreadable object is not written: the summary lists it, and the command exits non-zero.
+
+## Pace
+
+A site that refuses requests by address gets a `Pace`: the handler's requests on its route (an exit of its proxy, in its depot) wait their turn, slow down at each refusal and stop the route when slowing down does not end them.
+
+```python
+from aswan import Pace
+
+class ProfilePage(RequestSoupHandler):
+    pace = Pace(interval=6, wait=120)
+```
+
+- Requests go out `interval` seconds apart on average, at level 0; each gap is drawn from a long-tailed distribution.
+- A refusal (`is_refusal`) holds the route for `wait` seconds times `factor` to the power of its level, then climbs a level, multiplying the interval by `factor`. `recover_after` answered requests in a row step a level back down.
+- A refusal at level `levels` stops the route and alerts. The worker on it moves to another live route of its proxy (`ProxyBase.routes`; one, unless it is an SSH tunnel to several hosts) and asks for the page again there; with none left it raises `RouteStopped`, which ends the run. No request goes out on a stopped route, in this run or a later one, until `aswan pace <depot> --resume`; the resumed route keeps its level, so its first refusal stops it again.
+- The alert is logged at `CRITICAL`; with the environment variable that `constants.ALERT_ENV_VAR` names set, that command also runs with the path of a markdown file holding it, named after its subject.
+- The route's state is a file under `constants.STATE_PATH` that every worker process shares under a lock: the pace holds across a project's handlers on one route, across actors and across runs.
+- A worker claims a route at its start: one no other worker of the depot holds while there is one, else one it shares, whose pace then spaces both workers' requests.
+- A browser handler that makes further requests from `handle_driver` paces them through `self.throttle`: `before_request()`, `answered()` and `refused(reason)`.
+
+```bash
+uv run aswan pace                          # every route's level, streak, hold and stop
+uv run aswan pace my-project --resume      # lift the stop off my-project's routes
+```
 
 ## Proxies
 
