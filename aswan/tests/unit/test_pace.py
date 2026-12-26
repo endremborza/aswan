@@ -1,5 +1,8 @@
+import multiprocessing as mp
 import os
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -105,6 +108,8 @@ def fake_ssh(tmp_path, monkeypatch):
     ssh.write_text(f"#!{sys.executable}\n{FAKE_SSH}")
     ssh.chmod(0o755)
     monkeypatch.setenv("PATH", f"{ssh.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(security, "TUNNEL_CHECK_SECS", 0.05)
+    return ssh
 
 
 class _Tunnels(SshTunnel):
@@ -115,6 +120,15 @@ class _Unreachable(SshTunnel):
     ssh_hosts = ("unreachable",)
 
 
+def _until(condition, secs: float = security.TUNNEL_START_SECS) -> bool:
+    deadline = time.monotonic() + secs
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(security.TUNNEL_CHECK_SECS)
+    return True
+
+
 def test_each_host_is_a_route_on_a_tunnel_open_while_the_run_is(fake_ssh):
     tunnel = _Tunnels()
     assert tunnel.max_at_once == len(_Tunnels.ssh_hosts)
@@ -122,15 +136,69 @@ def test_each_host_is_a_route_on_a_tunnel_open_while_the_run_is(fake_ssh):
     tunnel.take_route(route)
     port = security.tunnel_port(_Tunnels.ssh_hosts[-1])
     assert port in security.TUNNEL_PORTS
-    address = f"socks5h://{security.LOCALHOST}:{port}"
+    address = f"{tunnel.prefix}://{security.LOCALHOST}:{port}"
     assert tunnel.get_requests_dict() == {"http": address, "https": address}
     ports = [security.tunnel_port(host) for host in _Tunnels.ssh_hosts]
     with tunnel.connect():
-        assert all(map(security._listening, ports))
-    assert not any(map(security._listening, ports))
+        assert all(map(security.listening, ports))
+    assert not any(map(security.listening, ports))
 
 
 def test_a_tunnel_ssh_cannot_open_fails_with_its_message(fake_ssh):
     with pytest.raises(TunnelError, match="Connection refused"):
         with _Unreachable().connect():
             pass
+
+
+def test_a_tunnel_found_listening_is_used_and_replaced_when_it_dies(fake_ssh):
+    host = _Tunnels.ssh_hosts[0]
+    port = security.tunnel_port(host)
+    left = subprocess.Popen([fake_ssh, "-D", f"{security.LOCALHOST}:{port}", host])
+    try:
+        assert _until(lambda: security.listening(port))
+        with security._tunnel(host):
+            left.kill()
+            left.wait()
+            assert _until(lambda: security.listening(port))
+        assert not security.listening(port)
+    finally:
+        left.kill()
+        left.wait()
+
+
+def test_a_run_that_lost_the_race_for_a_port_starts_no_more_ssh(fake_ssh, monkeypatch):
+    host = _Tunnels.ssh_hosts[0]
+    starts = []
+    start, listening = security._start_ssh, security.listening
+
+    def counted(*args):
+        starts.append(args)
+        return start(*args)
+
+    # the loser checked the port just before the winner bound it
+    checks = [False]
+
+    def first_free(port: int) -> bool:
+        return checks.pop() if checks else listening(port)
+
+    with security._tunnel(host):
+        monkeypatch.setattr(security, "_start_ssh", counted)
+        monkeypatch.setattr(security, "listening", first_free)
+        with security._tunnel(host):
+            time.sleep(security.TUNNEL_CHECK_SECS * 10)
+    assert len(starts) == 1
+
+
+def test_hosts_whose_tunnel_ports_coincide_are_refused():
+    by_port: dict[int, str] = {}
+    for i in range(len(security.TUNNEL_PORTS) + 1):
+        name = f"aswan-test-{i}"
+        if (port := security.tunnel_port(name)) in by_port:
+            break
+        by_port[port] = name
+
+    class _Colliding(SshTunnel):
+        ssh_hosts = (by_port[port], name)
+
+    with pytest.raises(TunnelError, match="share a tunnel port"):
+        _Colliding()

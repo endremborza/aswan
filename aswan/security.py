@@ -8,6 +8,7 @@ import threading
 import time
 import zipfile
 import zlib
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -145,8 +146,9 @@ class SshTunnel(ProxyBase):
     Each host is a route of its own (:mod:`aswan.pace`), listening on a port of
     ``TUNNEL_PORTS`` derived from its name, so every worker process finds it. A
     worker sends its requests through the host whose route it took, and as many
-    workers run at once as there are hosts. A run opens each tunnel whose port
-    does not already listen, restarts ssh whenever it exits, and closes what it
+    workers run at once as there are hosts, and two hosts whose ports coincide
+    raise :class:`TunnelError`. A run opens each tunnel whose port does not already
+    listen, starts ssh again whenever the port stops listening, and closes what it
     opened. ssh's messages go to a log per host under ``STATE_PATH``. Requests
     need PySocks (the ``socks`` extra).
     """
@@ -155,6 +157,9 @@ class SshTunnel(ProxyBase):
     prefix = "socks5h"
 
     def __init__(self):
+        ports = Counter(map(tunnel_port, self.ssh_hosts))
+        if shared := [h for h in self.ssh_hosts if ports[tunnel_port(h)] > 1]:
+            raise TunnelError(f"ssh hosts share a tunnel port: {shared}")
         self.max_at_once = len(self.ssh_hosts)
         super().__init__()
 
@@ -197,31 +202,40 @@ def tunnel_port(ssh_host: str) -> int:
 
 @contextmanager
 def _tunnel(ssh_host: str) -> Iterator[None]:
+    """The tunnel to ``ssh_host`` while the context is open: a listener found on
+    its port is used as it is, and whenever the port stops listening, ssh starts
+    again. Only an ssh started here is closed."""
     port = tunnel_port(ssh_host)
-    if _listening(port):
-        yield
-        return
-    ssh = _start_ssh(ssh_host, port)
+    ssh = None if listening(port) else _start_ssh(ssh_host, port)
     done = threading.Event()
 
     def keep() -> None:
         nonlocal ssh
         while not done.wait(TUNNEL_CHECK_SECS):
-            if ssh.poll() is None:
+            if listening(port):
                 continue
-            logger.warning("ssh %s exited %s", ssh_host, ssh.returncode)
+            logger.warning("tunnel to %s on port %s is down", ssh_host, port)
+            _stop(ssh)
             try:
                 ssh = _start_ssh(ssh_host, port)
             except TunnelError as e:
+                ssh = None
                 logger.error("%s", e)
 
-    keeper = threading.Thread(target=keep, name=f"ssh-{ssh_host}", daemon=True)
+    keeper = threading.Thread(
+        target=keep, name=f"{SSH_ROUTE_PREFIX}{ssh_host}", daemon=True
+    )
     keeper.start()
     try:
         yield
     finally:
         done.set()
         keeper.join()
+        _stop(ssh)
+
+
+def _stop(ssh: subprocess.Popen | None) -> None:
+    if ssh is not None and ssh.poll() is None:
         ssh.terminate()
         ssh.wait()
 
@@ -238,7 +252,7 @@ def _start_ssh(ssh_host: str, port: int) -> subprocess.Popen:
             start_new_session=True,
         )
     deadline = time.monotonic() + TUNNEL_START_SECS
-    while not _listening(port):
+    while not listening(port):
         if ssh.poll() is not None:
             raise TunnelError(
                 f"ssh {ssh_host} exited {ssh.returncode}: " + log.read_text().strip()
@@ -251,7 +265,7 @@ def _start_ssh(ssh_host: str, port: int) -> subprocess.Popen:
     return ssh
 
 
-def _listening(port: int) -> bool:
+def listening(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         return s.connect_ex((LOCALHOST, port)) == 0
 

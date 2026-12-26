@@ -2,7 +2,6 @@ import ctypes
 import multiprocessing as mp
 import os
 import signal
-import socket
 import sys
 import time
 
@@ -34,11 +33,6 @@ def _die_with_parent():
         pass
 
 
-def _port_in_use(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        return s.connect_ex(("127.0.0.1", port)) == 0
-
-
 def _run_app(app_creator, port_no, verbose):
     _die_with_parent()
     if not verbose:
@@ -56,7 +50,7 @@ class AppRunner:
         self._verbose = verbose
 
     def start(self):
-        if _port_in_use(self._port_no):
+        if security.listening(self._port_no):
             raise RuntimeError(
                 f"port {self._port_no} already in use — a stale test server is "
                 "likely still running; free it before starting (the spawned "

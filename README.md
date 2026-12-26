@@ -358,7 +358,7 @@ class Hosts(SshTunnel):
     ssh_hosts = ("office", "lab")  # Hosts of ~/.ssh/config
 ```
 
-Each tunnel listens on a local port derived from its host name (in `security.TUNNEL_PORTS`), so every worker process finds it. As many workers run at once as there are hosts, each sending its requests through the host whose route it claimed, at that route's pace. A project's run opens every tunnel whose port does not already listen, restarts ssh whenever it exits, and closes what it opened; ssh's messages go to `tunnels/<host>.log` under `constants.STATE_PATH`. Request handlers resolve names on the far side (`socks5h`) and need PySocks, the `socks` extra; Chrome goes through it as `socks5`.
+Each tunnel listens on a local port derived from its host name (in `security.TUNNEL_PORTS`), so every worker process finds it; two hosts whose ports coincide raise `TunnelError` when the proxy is built. As many workers run at once as there are hosts, each sending its requests through the host whose route it claimed, at that route's pace. A project's run uses a tunnel whose port already listens as it is, starts ssh whenever a port stops listening, and closes only the ssh it started; any program listening on the port is taken for the tunnel. ssh's messages go to a log per host in `security.TUNNEL_DIR` under `constants.STATE_PATH`. Request handlers resolve names on the far side (`socks5h`) and need PySocks, the `socks` extra; Chrome goes through it as `socks5`.
 
 ## Time Constants
 
