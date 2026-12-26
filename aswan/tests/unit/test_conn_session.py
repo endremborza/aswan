@@ -1,3 +1,5 @@
+from http import HTTPStatus
+
 import pytest
 from bs4 import BeautifulSoup
 
@@ -111,7 +113,7 @@ def test_a_202_challenge_is_a_failed_fetch(tmp_path, godel_test_app):
     s.run()
     uhr = s.get_res()
     assert uhr.status == Statuses.CONNECTION_ERROR
-    assert uhr.content["e_msg"].endswith("202")
+    assert uhr.content["e_msg"].endswith(str(HTTPStatus.ACCEPTED.value))
 
 
 def test_url_params(godel_test_app):

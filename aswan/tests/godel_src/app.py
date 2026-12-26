@@ -30,4 +30,4 @@ def get_post_param():  # pragma: no cover
 
 
 def send_challenge():  # pragma: no cover
-    return "", 202, {"x-amzn-waf-action": "challenge"}
+    return "", 202

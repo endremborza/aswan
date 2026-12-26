@@ -35,8 +35,8 @@ EXCEPTION_STATUSES = {
 }
 DEFAULT_EXCEPTION_STATUS = Statuses.PARSING_ERROR
 # Statuses whose body is the requested resource. Any other is a failed fetch that
-# reports its status, 202 Accepted (a bot challenge's answer, e.g. AWS WAF's) and
-# the bodiless 204 and 205 included.
+# reports its status, 202 Accepted (a bot challenge's answer) and the bodiless 204
+# and 205 included.
 CONTENT_STATUSES = frozenset({HTTPStatus.OK, HTTPStatus.NON_AUTHORITATIVE_INFORMATION})
 
 
