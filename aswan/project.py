@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from functools import partial
 from multiprocessing import cpu_count
 
@@ -8,7 +9,7 @@ from .connection_session import HandlingTask, get_session_slot
 from .constants import Statuses
 from .depot import AswanDepot, Status
 from .models import RegEvent, SourceUrl
-from .resources import DISPLAY, MCPU
+from .resources import DISPLAY, MCPU, PARALLEL
 from .utils import is_subclass, run_and_log_functions
 
 
@@ -19,6 +20,7 @@ class Project:
         local_root: str | None = None,
         max_displays: int = 4,
         max_cpu_use: float = float(cpu_count()),
+        max_in_parallel: int | None = None,
         batch_multiplier=16,
         debug=False,
         stall_timeout: float | None = None,
@@ -33,6 +35,9 @@ class Project:
         self.task_timeout = task_timeout
         self.max_displays = max_displays
         self.max_cpu_use = max_cpu_use
+        # caps the urls in flight across every handler; max_cpu_use alone runs
+        # several request handlers per core, each taking CPU_SIMPLE of it
+        self.max_in_parallel = max_in_parallel
         self.batch_size = max(int(self.max_cpu_use) * batch_multiplier, 40)
         self.min_queue_size = self.batch_size // 2
 
@@ -113,6 +118,8 @@ class Project:
             MCPU: int(self.max_cpu_use) * 1000,
             DISPLAY: self.max_displays,
         }
+        if self.max_in_parallel is not None:
+            out[PARALLEL] = self.max_in_parallel
         for handler in self._handler_dic.values():
             if handler.proxy.max_at_once:
                 out[handler.proxy.res_id] = handler.proxy.max_at_once
@@ -120,16 +127,25 @@ class Project:
                 out[handler.name] = handler.max_in_parallel
         return out
 
+    @property
+    def _shared_requirements(self) -> dict[str, int]:
+        return {} if self.max_in_parallel is None else {PARALLEL: 1}
+
     def _run(self, keep_running, extra_prep=()):
         self._keep_running = keep_running
         run_and_log_functions([*extra_prep, self._create_scheduler], batch="prep")
-        for res in self._scheduler.process(
-            batch_producer=self._get_next_batch, min_queue_size=self.min_queue_size
-        ):
-            if isinstance(res, Exception):
-                raise res
-            if res:
-                self.depot.current.apply_events(res)
+        proxies = {type(h.proxy): h.proxy for h in self._handler_dic.values()}
+        with ExitStack() as routes:
+            for proxy in proxies.values():
+                routes.enter_context(proxy.connect())
+            for res in self._scheduler.process(
+                batch_producer=self._get_next_batch,
+                min_queue_size=self.min_queue_size,
+            ):
+                if isinstance(res, Exception):
+                    raise res
+                if res:
+                    self.depot.current.apply_events(res)
 
         run_and_log_functions([self._scheduler.join], batch="cleanup")
 
@@ -168,7 +184,7 @@ class Project:
     def _create_scheduler(self):
         self._scheduler = Scheduler(
             actors=[
-                get_session_slot(handler, depot_path=self.depot.root)
+                get_session_slot(handler, self.depot.root, self._shared_requirements)
                 for handler in self._handler_dic.values()
             ],
             resources=self.resources,

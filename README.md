@@ -87,7 +87,8 @@ class ProductHandler(RequestSoupHandler):
 project = Project(
     name="my-project",    # depot name; determines storage directory
     local_root=None,      # depot storage root; else $ASWAN_DEPOT_ROOT, else DEFAULT_DEPOT_ROOT
-    max_cpu_use=4.0,      # number of CPU cores to use
+    max_cpu_use=4.0,      # number of CPU cores to use; a request handler takes CPU_SIMPLE of one (aswan.resources)
+    max_in_parallel=None, # URLs in flight at once across every handler; None leaves it to the CPU and display budgets
     max_displays=1,       # visible (non-headless) browsers allowed at once
     stall_timeout=None,   # abort the run if the scheduler makes no progress for this many seconds
     task_timeout=None,    # fail a single URL whose handling takes longer than this

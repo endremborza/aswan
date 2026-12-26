@@ -322,7 +322,9 @@ def _parse_exception(e):
     return {"e_type": type(e).__name__, "e_msg": str(e).split("\n")[0]}
 
 
-def get_session_slot(handler: ANY_HANDLER_T, depot_path: Path) -> ActorSlot:
+def get_session_slot(
+    handler: ANY_HANDLER_T, depot_path: Path, shared: dict[str, int]
+) -> ActorSlot:
     # One ConnectionSession class backs every handler; atqo's ActorSlot carries
     # the per-handler init kwargs and resource profile. The slot's partial
     # pickles cleanly across a MultiProcAPI spawn (module-level class + plain
@@ -345,5 +347,5 @@ def get_session_slot(handler: ANY_HANDLER_T, depot_path: Path) -> ActorSlot:
         ConnectionSession,
         name=handler.name,
         kwargs=kwargs,
-        requirements=handler.get_requirements(),
+        requirements=handler.get_requirements() | shared,
     )
