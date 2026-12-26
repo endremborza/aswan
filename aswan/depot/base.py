@@ -342,7 +342,7 @@ class ParsedCollectionEvent:
         self.cev = cev
         self.handler_name = cev.handler
         self._ostore = store
-        self._time = cev.timestamp
+        self.timestamp = cev.timestamp
         self.status = cev.status
 
     @property
@@ -357,7 +357,7 @@ class ParsedCollectionEvent:
         return self.cev.url
 
     def __repr__(self) -> str:
-        return f"{self.status}: {self.handler_name} - {self.url} ({self._time})"
+        return f"{self.status}: {self.handler_name} - {self.url} ({self.timestamp})"
 
 
 def get_sorted_coll_events(event_iterator: Iterable) -> "Iterable[CollEvent]":
