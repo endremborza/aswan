@@ -67,7 +67,7 @@ def reset_surls(session: Session, statuses, handlers: Collection[str] | None = N
 
 def _of_handlers(query, handlers: Collection[str] | None):
     """``query`` limited to ``handlers``; a depot's status carries the urls of every
-    earlier run, including handlers the running project no longer registers."""
+    earlier run, including handlers the running project does not register."""
     if handlers is None:
         return query
     return query.filter(SourceUrl.handler.in_(tuple(handlers)))
