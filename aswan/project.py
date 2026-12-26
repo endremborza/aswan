@@ -20,11 +20,12 @@ class Project:
         local_root: str | None = None,
         max_displays: int = 4,
         max_cpu_use: float = float(cpu_count()),
-        max_in_parallel: int | None = None,
         batch_multiplier=16,
         debug=False,
         stall_timeout: float | None = None,
         task_timeout: float | None = None,
+        *,
+        max_in_parallel: int | None = None,
     ):
         self.depot = AswanDepot(name, local_root)
         self.debug = debug
