@@ -22,4 +22,4 @@ from .url_handler import (
 )
 from .utils import add_url_params
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
