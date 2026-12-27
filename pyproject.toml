@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 dependencies = [
     "requests",
     "sqlalchemy",
-    "atqo>=2.1.0",
+    "atqo>=3.0,<3.1",
     "dirark>=1.1.0,<1.2",
     "protocli",
 ]

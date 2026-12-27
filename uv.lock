@@ -58,6 +58,9 @@ relay = [
     { name = "flask" },
     { name = "flask-cors" },
 ]
+socks = [
+    { name = "requests", extra = ["socks"] },
+]
 soup = [
     { name = "beautifulsoup4" },
 ]
@@ -68,30 +71,31 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "atqo", specifier = ">=2.1.0" },
+    { name = "atqo", specifier = ">=3.0,<3.1" },
     { name = "beautifulsoup4", marker = "extra == 'soup'" },
     { name = "branthebuilder", marker = "extra == 'test'" },
     { name = "dash", marker = "extra == 'monitor'" },
     { name = "dash-bootstrap-components", marker = "extra == 'monitor'" },
-    { name = "dirark", specifier = ">=0.4.1,<0.5" },
+    { name = "dirark", specifier = ">=1.1.0,<1.2" },
     { name = "flask", marker = "extra == 'relay'" },
     { name = "flask-cors", marker = "extra == 'relay'" },
     { name = "protocli" },
     { name = "pytest-timeout", marker = "extra == 'test'" },
     { name = "pyyaml", marker = "extra == 'legacy'" },
     { name = "requests" },
+    { name = "requests", extras = ["socks"], marker = "extra == 'socks'" },
     { name = "selenium", marker = "extra == 'browser'" },
     { name = "sqlalchemy" },
 ]
-provides-extras = ["browser", "legacy", "monitor", "relay", "soup", "test"]
+provides-extras = ["browser", "legacy", "monitor", "relay", "socks", "soup", "test"]
 
 [[package]]
 name = "atqo"
-version = "2.1.0"
+version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f0/ff/19e3bdb960cbc93d7fb90094179cf78b04663872e333c18983407f547eba/atqo-2.1.0.tar.gz", hash = "sha256:19fa5f3ac710e363396bcaed89b1b879c4d08882084fa9236460c722bc28fe9d", size = 38064, upload-time = "2026-10-20T10:02:58.163Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/ea/8fd814c211a58dcf779e37ca7ee5771bbadfae3ef7f9a9a26242ac374060/atqo-3.0.0.tar.gz", hash = "sha256:5b4e75712eebde2ca674bd4d7fe7d00d386a730e360de336c8d8153334b4febf", size = 46399, upload-time = "2026-12-27T00:58:40.664Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2c/4d/faffc462039f01c569855db50c8147e7bac3a310f794522593f38b040089/atqo-2.1.0-py3-none-any.whl", hash = "sha256:ec095120e5757f08471d395e62b2644d636a381d72b2faae3ce4f54d40244cb9", size = 34606, upload-time = "2026-10-20T10:02:57.297Z" },
+    { url = "https://files.pythonhosted.org/packages/17/d0/a3139bfa5d6008e0bfc057698a2713741556ec0585544d5f049c512312c7/atqo-3.0.0-py3-none-any.whl", hash = "sha256:212f4dd11053ff7fffabb5db91a7f5b4218a9fc4f3ad3ee6d44ab24efb0f00e9", size = 39309, upload-time = "2026-12-27T00:58:39.761Z" },
 ]
 
 [[package]]
@@ -414,14 +418,14 @@ wheels = [
 
 [[package]]
 name = "dirark"
-version = "0.4.1"
+version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "protocli" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/76/89/de5eeadde0b127e3d35f8f556eaff9062914ba8b5572ebe33afc447e33da/dirark-0.4.1.tar.gz", hash = "sha256:75b3299d227b4557957520014464773346584d95ef8e917655f7191a0c5cc42f", size = 31948, upload-time = "2026-10-20T09:54:03.894Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/e3/40f964ba1b7f93376e944670149b0bb93889df91b7d98599f7ad842ffbfc/dirark-1.1.0.tar.gz", hash = "sha256:d544ac5d192b76a9e5fc50168a908af35b29e4f8b65680c6d8b6b0fc7f753d8e", size = 54161, upload-time = "2026-12-27T00:57:34.637Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a9/60/1a68f19b5994ed2235818d7c1dea7c95aecadb207db10eeab2bc2f03443b/dirark-0.4.1-py3-none-any.whl", hash = "sha256:67323308059db0861e6f78a62e66a623810d5bfaba452f391d80225f899ff974", size = 24336, upload-time = "2026-10-20T09:54:03.013Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/34/a1f34af6211fb1e3c4247c719eafbfbc170bb016292fb47fdb615e2746cb/dirark-1.1.0-py3-none-any.whl", hash = "sha256:b15fcdd0b5c83d10fcdffa82c0295a874f7f3d105de5ea93e229b4f6680388a1", size = 43391, upload-time = "2026-12-27T00:57:33.828Z" },
 ]
 
 [[package]]
@@ -875,6 +879,11 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179abd6d00ebd70bff6273f37fb3e0cc209f48b39d00cbf/requests-2.34.2.tar.gz", hash = "sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed", size = 142856, upload-time = "2026-05-14T19:25:27.735Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl", hash = "sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0", size = 73075, upload-time = "2026-05-14T19:25:26.443Z" },
+]
+
+[package.optional-dependencies]
+socks = [
+    { name = "pysocks" },
 ]
 
 [[package]]
