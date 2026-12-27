@@ -58,6 +58,7 @@ Optional extras: `[relay]` (Flask + flask-cors), `[soup]` (bs4), `[browser]` (se
 - Dependencies kept deliberately small — see `pyproject.toml`. Heavy/optional features (selenium, flask, dash, beautifulsoup) live in extras and are imported lazily inside the modules that need them.
 - No `pyyaml`, `structlog`, `html5lib`, `typer`, `fabric`, `zimmauth` in the core dep tree.
 - Tests do not mock the depot — they construct real depots under `tmp_path`.
+- **A migration lives for one release.** The release that changes a stored format ships the migration from the format before it, in a module and a command of its own that no read or write path imports; the library's next release deletes them. PyPI keeps the release that has it, so the migration still runs pinned (`uvx --from 'aswan[legacy]==<that version>' aswan migrate <old> <new>`), and the error refusing the old format names that pinned command.
 - No notebooks: worked examples live in README.md.
 
 ## Known sharp edges
